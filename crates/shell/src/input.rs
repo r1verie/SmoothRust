@@ -816,6 +816,7 @@ impl App {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, 40);
                 self.dirty |= topic::SEARCH;
+                self.reveal = true;
             }
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
@@ -860,7 +861,8 @@ impl App {
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
+                let n = self.st.results.len().min(crate::views::start::MANY);
+                self.reveal = true;
                 if self.panel() == Some(&What::Find) {
                     self.st.selected = crate::views::find::step(&self.st.results, self.st.selected, k == VK_DOWN);
                     self.dirty |= topic::SEARCH;

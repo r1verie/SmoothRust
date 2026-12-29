@@ -110,6 +110,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.results = crate::search::results(st, "no");
             What::Find
         }
+        "find-many" | "search-many" => {
+            st.drafts.insert(Field::Search, TextBox::new("report"));
+            st.field = Some(Field::Search);
+            st.results = (1..=40).map(|n| crate::search::file_hit(&os::files::Hit { name: format!("Report {n}.pdf"), path: format!(r"C:\Users\Me\Documents\Report {n}.pdf"), folder: false })).collect();
+            if name == "find-many" { What::Find } else { What::Start }
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -675,7 +681,7 @@ mod tests {
         };
         let gfx = Gfx::new().unwrap();
         let sh = &gfx.shared;
-        let mut names: Vec<String> = "home home-exact month notes start search search:file code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-music"
+        let mut names: Vec<String> = "home home-exact month notes start search search:file search-many code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-music"
             .split(' ')
             .map(String::from)
             .collect();

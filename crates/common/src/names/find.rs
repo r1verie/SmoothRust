@@ -127,7 +127,8 @@ fn contains_ci(name: &str, t: &str) -> bool {
     false
 }
 
-/// How well it answers and where it is weigh the same: a name that is the whole question is found anywhere.
+/// A name that is the whole question comes first wherever it is. For the others how well they answer and where they are
+/// weigh the same.
 type Key = (u8, u8);
 
 /// The best of one drive, not in order.
@@ -142,7 +143,8 @@ pub(super) fn best(index: &Index, letter: char, words: &[String], home: &str, ra
         }
         let place = places.of(parent);
         (place != NOWHERE).then_some(())?;
-        Some(((rank(&name.to_lowercase())? + place, place), name.len(), at))
+        let rank = rank(&name.to_lowercase())?;
+        Some(((if rank == 0 { 0 } else { rank + place }, place), name.len(), at))
     });
     if hits.len() > LOOK {
         hits.select_nth_unstable(LOOK - 1);
@@ -200,6 +202,17 @@ mod tests {
         let want = [(1, r"Users\Me\Documents\Windows\note.txt"), (1, r"Users\Me\Documents\note.txt"), (2, r"Games\Me\note.txt"), (2, r"Games\note.txt"), (2, r"Users\Other\note.txt"), (2, "note.txt"), (3, r"Users\Me\AppData\note.txt"), (3, r"Windows\note.txt")];
         assert_eq!(got, want.map(|w| (w.0, w.1.to_string())));
         assert!(best(&i, 'D', &["note".into()], r"C:\Users\me", &|_| Some(0)).iter().all(|h| h.0.1 != HOME));
+    }
+
+    #[test]
+    fn the_name_that_was_asked_for_comes_first_anywhere() {
+        let mut i = Index::default();
+        for (at, parent, name) in [(1, 0, "Users"), (2, 1, "me"), (3, 0, "Windows"), (4, 0, "Git"), (5, 3, "hosts"), (6, 2, "ghosts"), (7, 4, "hostsaccess"), (8, 2, "hosts of all")] {
+            i.insert(at, parent, name);
+        }
+        let mut hits = best(&i, 'C', &["hosts".into()], r"C:\Users\me", &|n| Some(if n == "hosts" { 0 } else if n.starts_with("hosts") { 1 } else { 3 }));
+        hits.sort();
+        assert_eq!(hits.iter().map(|h| &h.2[3..]).collect::<Vec<_>>(), [r"Windows\hosts", r"Users\me\hosts of all", r"Git\hostsaccess", r"Users\me\ghosts"]);
     }
 
     #[test]

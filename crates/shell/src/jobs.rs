@@ -339,7 +339,7 @@ pub fn files(link: &Link, query: String) {
         }
         // With the names of all files at hand there is nobody else to ask.
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        if let Some(found) = names::find(&query, &os::files::home().unwrap_or_default(), MAX, |n| os::files::answers(n, &words)) {
+        if let Some(found) = names::find(&query, &os::files::home().unwrap_or_default(), crate::views::start::MANY, |n| os::files::answers(n, &words)) {
             if current() {
                 let hit = |f: names::Found| os::files::Hit { name: f.path.rsplit('\\').next().unwrap_or_default().into(), path: f.path, folder: f.folder };
                 link.send(Msg::Files(query, found.into_iter().map(hit).collect()));

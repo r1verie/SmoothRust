@@ -12,6 +12,8 @@ const PAD: f32 = 8.0;
 const HEAD: f32 = 24.0;
 const TOP: f32 = 50.0;
 const ROW: f32 = 36.0;
+/// The list grows to this height, then it scrolls. Half a line is cut off, so that it is clear there is more below.
+const MOST: f32 = TOP + 7.5 * ROW + 2.0 * HEAD;
 // Everything stands in two columns: the middle of every picture, the magnifier too, and the left edge of every name.
 const MID: f32 = 30.0;
 const NAME: f32 = 54.0;
@@ -42,7 +44,7 @@ fn group(h: &Hit) -> &'static str {
 /// The results in the order they are shown, by their number: the best one, then the others group by group. The groups come in the
 /// order of their best answers, and nothing moves within one.
 pub fn order(hits: &[Hit]) -> Vec<usize> {
-    let shown = &hits[..hits.len().min(super::start::ROWS)];
+    let shown = &hits[..hits.len().min(super::start::MANY)];
     let mut v: Vec<usize> = (0..shown.len()).collect();
     let first = |i: usize| shown[1..].iter().position(|h| group(h) == group(&shown[i]));
     v.get_mut(1..).unwrap_or_default().sort_by_key(|i| first(*i));
@@ -64,6 +66,12 @@ fn heading(st: &State, order: &[usize], n: usize) -> Option<&'static str> {
     }
 }
 
+/// How tall all of it is.
+fn height(st: &State, order: &[usize]) -> f32 {
+    let heads = (0..order.len()).filter(|n| heading(st, order, *n).is_some()).count() as f32;
+    TOP + (order.len() - 1) as f32 * ROW + heads * HEAD
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let k = zoom(ctx);
     let w = (W * k).min(ctx.w - 24.0);
@@ -71,8 +79,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         return (w, FIELD * k);
     }
     let order = order(&st.results);
-    let heads = (0..order.len()).filter(|n| heading(st, &order, *n).is_some()).count() as f32;
-    let list = if order.is_empty() { 110.0 } else { TOP + (order.len() - 1) as f32 * ROW + heads * HEAD };
+    let list = if order.is_empty() { 110.0 } else { height(st, &order).min(MOST) };
     (w, (FIELD + 1.0 + list + PAD) * k)
 }
 
@@ -95,7 +102,18 @@ pub fn draw(ui: &mut Ui) {
     if order.is_empty() {
         return ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
     }
-    let mut a = a.inset(PAD * k, 0.0);
+    a.cut_bottom(PAD * k);
+    ui.out.body = Some((a.inset(PAD * k, 0.0), height(st, &order) * k));
+}
+
+/// The results, which scroll when there are many.
+pub fn body(ui: &mut Ui) {
+    let (st, c, k) = (ui.st, ui.c, zoom(ui.ctx));
+    if !searching(st) {
+        return;
+    }
+    let order = order(&st.results);
+    let mut a = ui.p.area();
     for (n, i) in order.iter().enumerate() {
         if let Some(t) = heading(st, &order, n) {
             let r = a.cut_top(HEAD * k);
@@ -113,6 +131,8 @@ fn row(ui: &mut Ui, r: Rect, i: usize, best: bool, k: f32) {
     let q = r.inset(0.0, 1.0);
     if on {
         ui.p.fill(q, 10.0 * k, c.accent);
+        // The same colour, so it is not seen: it says what to scroll to.
+        ui.out.ring = Some((q, 10.0 * k));
     }
     let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 10.0 * k, Act::Result(i));
     s.role = Role::Radio(on);
@@ -155,11 +175,10 @@ mod tests {
         assert!(order(&[]).is_empty());
         assert_eq!(step(&[], 0, true), 0);
         let hits = [hit("a", "App"), hit("b", "Settings"), hit("c", "App"), hit("d", "Folder"), hit("e", "Settings"), hit("f", "File"), hit("g", "Web"), hit("h", "App")];
-        // Only as many as there is room for.
-        assert_eq!(order(&hits), [0, 1, 4, 2, 3, 5, 6]);
+        assert_eq!(order(&hits), [0, 1, 4, 2, 7, 3, 5, 6]);
         // The arrows follow what is seen, and stop at both ends.
         let mut at = 0;
-        for next in [1, 4, 2, 3, 5, 6, 6] {
+        for next in [1, 4, 2, 7, 3, 5, 6, 6] {
             at = step(&hits, at, true);
             assert_eq!(at, next);
         }
@@ -175,6 +194,11 @@ mod tests {
         st.results = vec![hit("a", "App"), hit("b", "App"), hit("c", "Web")];
         assert_eq!(size(&st, ctx).1, FIELD + 1.0 + TOP + 2.0 * ROW + 3.0 * HEAD + PAD);
         assert_eq!(size(&st, Ctx { w: 756.0, h: 1400.0, ..ctx }).0, 420.0);
+        // Many results scroll.
+        let few = st.results.clone();
+        st.results = (0..200).map(|_| hit("a", "File")).collect();
+        assert_eq!((size(&st, ctx).1, order(&st.results).len()), (FIELD + 1.0 + MOST + PAD, super::super::start::MANY));
+        st.results = few;
         // The same share of the screen on all of them, on its side and with any scaling.
         let part = |w: f32, h: f32| (size(&st, Ctx { w, h, ..ctx }).0 / w.max(h) * 1000.0).round();
         for (w, h) in [(2560.0, 1440.0), (3840.0, 2160.0), (1536.0, 864.0), (1920.0 / 1.5, 1080.0 / 1.5), (1080.0, 1920.0)] {
