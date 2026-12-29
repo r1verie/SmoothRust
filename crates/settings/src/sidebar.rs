@@ -312,7 +312,7 @@ mod tests {
         }
         let all = entries(&p, "  ");
         assert_eq!(all.iter().filter(|e| e.is_item()).count(), p.len());
-        assert_eq!(all.iter().filter(|e| !e.is_item()).count(), 2);
+        assert_eq!(all.iter().filter(|e| !e.is_item()).count(), 4);
         assert!(matches!(all[0], Entry::Group(groups::Group::System)));
         p[1].rows = ["Вывод", "Ввод"].iter().flat_map(|h| [Row::Header((*h).into()), Row::Info("Громкость".into(), String::new())]).collect();
         let list = entries(&p, "громк");

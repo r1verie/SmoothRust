@@ -5,7 +5,7 @@ use crate::*;
 
 /// Rows whose value is picked from a list (the others act on a click). Screen modes need a second screen.
 pub(crate) fn listed(op: Op) -> bool {
-    matches!(op, Op::Res | Op::Hz | Op::Orient | Op::Scale | Op::Monitor | Op::Plan | Op::PowerMode | Op::Screen | Op::Sleep | Op::Lid { .. } | Op::SaverAt | Op::OutDev | Op::InDev | Op::AppOut(_) | Op::DnsAdapter | Op::DnsPreset | Op::IpMode)
+    matches!(op, Op::Res | Op::Hz | Op::Orient | Op::Scale | Op::Monitor | Op::Plan | Op::PowerMode | Op::Screen | Op::Sleep | Op::Lid { .. } | Op::SaverAt | Op::OutDev | Op::InDev | Op::AppOut(_) | Op::DnsAdapter | Op::DnsPreset | Op::IpMode | Op::PictureScreen | Op::PictureFit)
         || (matches!(op, Op::Topology) && display::connected() > 1)
 }
 
@@ -32,6 +32,8 @@ pub(crate) fn choices(op: Op) -> Option<(Vec<String>, Option<usize>)> {
             let cur = display::topology();
             (display::Topo::ALL.iter().map(|&t| topo_name(t).to_string()).collect(), display::Topo::ALL.iter().position(|&t| Some(t) == cur))
         }
+        Op::PictureScreen => backdrop::choices(),
+        Op::PictureFit => backdrop::fit_choices(),
         Op::OutDev | Op::InDev => {
             let d = audio::devices(matches!(op, Op::InDev));
             (d.iter().map(|d| d.name.clone()).collect(), d.iter().position(|d| d.default))
@@ -59,6 +61,8 @@ pub(crate) unsafe fn choose(hwnd: HWND, op: Op, i: usize) {
     };
     let (modes, cur) = (display::modes(), display::current());
     match (op, cur) {
+            (Op::PictureScreen, _) => backdrop::pick(i),
+            (Op::PictureFit, _) => backdrop::pick_fit(i),
         (Op::Res, Some(c)) => {
             if let Some(&(w, h)) = display::resolutions(&modes).get(i) {
                 let m = display::with_res(&modes, c, w, h);

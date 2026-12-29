@@ -121,7 +121,7 @@ pub fn be(part: &'static str) {
         NOTES => wintools::notepad::run(std::env::args_os().nth(2).map(Into::into), 5),
         CALC => wintools::calc::run(6),
         PLAY => wintools::player::run(std::env::args_os().nth(2).map(Into::into), 7),
-        SETTINGS => rust_settings::run(&std::env::args().skip(2).collect::<Vec<_>>(), 8),
+        SETTINGS => rust_settings::run(&std::env::args().skip(2).collect::<Vec<_>>(), 8, show),
         _ => {
             let args: Vec<String> = std::env::args().skip(2).collect();
             wiztree::run(own(DISK_NAME), &args, wiztree::How { reveal: show, copy: |h, t| _ = clipboard::write(h, &clipboard::Clip::Text(t.into())) });
@@ -239,11 +239,51 @@ const TEXT: Kind = Kind("SmoothDesktop.Text", "Text", r"%SystemRoot%\System32\im
 const MEDIA: Kind = Kind("SmoothDesktop.Media", "Media", r"%SystemRoot%\System32\imageres.dll,-23", PLAY_NAME);
 pub fn offer(pictures: bool, texts: bool, media: bool) {
     let Ok(exe) = std::env::current_exe() else { return };
-    let line = |on: bool, part: &str| on.then(|| format!("\"{}\" {part} \"%1\"", exe.display()));
-    offer_kind(&PICTURE, line(pictures, PHOTOS), &photoview::EXTS);
-    offer_kind(&TEXT, line(texts, NOTES), &[&wintools::notepad::PLAIN[..], &wintools::notepad::MORE[..]].concat());
-    offer_kind(&MEDIA, line(media, PLAY), &[&wintools::player::VIDEOS[..], &wintools::player::SOUNDS[..]].concat());
+    let kinds = [
+        (PICTURE, pictures, PHOTOS, photoview::EXTS.to_vec()),
+        (TEXT, texts, NOTES, [&wintools::notepad::PLAIN[..], &wintools::notepad::MORE[..]].concat()),
+        (MEDIA, media, PLAY, [&wintools::player::VIDEOS[..], &wintools::player::SOUNDS[..]].concat()),
+    ];
+    for (kind, on, part, exts) in kinds {
+        offer_kind(&kind, on.then(|| format!("\"{}\" {part} \"%1\"", exe.display())), &exts);
+        register(&kind, on, &exts);
+    }
 }
+/// On the list of apps in Windows' own Settings, where the user can make it the default. PC Settings reads it here too.
+/// Nothing becomes the default by this: a type that would open in something else afterwards is left out.
+fn register(Kind(id, _, icon, name): &Kind, on: bool, exts: &[&str]) {
+    let key = format!(r"{APPS}\{id}");
+    let all = exts.join(";");
+    let known = util::reg_text(HKEY_CURRENT_USER, REGISTERED, id).is_some();
+    if known == on && (!on || util::reg_text(HKEY_CURRENT_USER, &key, "Asked").as_ref() == Some(&all)) {
+        return;
+    }
+    util::reg_delete(HKEY_CURRENT_USER, REGISTERED, id);
+    util::reg_delete_tree(HKEY_CURRENT_USER, &key);
+    if !on {
+        return;
+    }
+    let set = |key: &str, name: &str, text: &str| drop(util::reg_set_text(HKEY_CURRENT_USER, key, name, text));
+    let types = format!(r"{key}\FileAssociations");
+    set(&key, "ApplicationName", own(name));
+    set(&key, "ApplicationDescription", "Smooth Desktop");
+    set(&key, "ApplicationIcon", icon);
+    let before: Vec<_> = exts.iter().map(|e| opener(e)).collect();
+    exts.iter().for_each(|e| set(&types, &format!(".{e}"), id));
+    set(REGISTERED, id, &key);
+    let kept: Vec<&str> = exts.iter().zip(before).filter(|(e, before)| {
+        let same = opener(e) == *before;
+        if !same {
+            util::reg_delete(HKEY_CURRENT_USER, &types, &format!(".{e}"));
+        }
+        same
+    }).map(|(e, _)| *e).collect();
+    set(&key, "Types", &kept.join(";"));
+    set(&key, "Asked", &all);
+}
+const REGISTERED: &str = r"Software\RegisteredApplications";
+const APPS: &str = r"Software\SmoothDesktop\Apps";
+
 fn offer_kind(Kind(id, kind, icon, name): &Kind, line: Option<String>, exts: &[&str]) {
     let classes = r"Software\Classes";
     let root = format!(r"{classes}\{id}");
@@ -446,6 +486,21 @@ mod tests {
         assert_eq!([at("a.MKV", &c), at("a.mp3", &c), at("a.ts", &c)], [Some(PLAY), Some(PLAY), None]);
         (c.general.own_pictures, c.general.own_texts) = (false, false);
         assert_eq!((at("a.jpg", &c), at("a.txt", &c)), (None, None));
+    }
+    #[test]
+    fn an_app_is_registered_and_taken_back() {
+        let id = "SmoothDesktop.TestApp";
+        let kind = Kind(id, "Test", "", "Test");
+        let ext = format!("smoothapp{}", std::process::id());
+        let read = |name: &str| util::reg_text(HKEY_CURRENT_USER, &format!(r"{APPS}\{id}"), name);
+        register(&kind, true, &[&ext]);
+        let (listed, types) = (util::reg_text(HKEY_CURRENT_USER, REGISTERED, id), read("Types"));
+        let opens = opener(&ext);
+        register(&kind, false, &[&ext]);
+        assert_eq!(listed, Some(format!(r"{APPS}\{id}")));
+        assert_eq!(types, Some(ext.clone()));
+        assert_eq!(opens, None, "nothing opens in it by itself");
+        assert_eq!((util::reg_text(HKEY_CURRENT_USER, REGISTERED, id), read("Types")), (None, None));
     }
     #[test]
     fn the_viewer_is_offered_and_taken_back() {

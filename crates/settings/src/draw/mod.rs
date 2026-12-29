@@ -253,9 +253,22 @@ mod values;
 
 pub(super) use cache::clear_caches;
 pub(super) use ink::Ink;
-pub(super) use item::paint_item;
+pub(super) use item::{menu_row, paint_detail, paint_item};
+#[cfg(test)]
+pub(super) use cache::scaled_wallpaper;
 pub(super) use paint::{invalidate_sidebar, invalidate_scroll, paint};
 pub(super) use values::stale;
+
+/// A sub-page is open: there is a way back to its page.
+pub(super) fn show_back(a: &App) -> bool {
+    !a.home && a.page == SECURITY_PAGE && !security::is_home()
+}
+
+pub(super) fn back_rect(cw: i32, dpi: i32) -> RECT {
+    let p = |v: i32| v * dpi / 96;
+    let l = col(cw, dpi).0;
+    RECT { left: l - p(4), top: p(30), right: l + p(32), bottom: p(66) }
+}
 
 #[cfg(test)]
 mod tests {

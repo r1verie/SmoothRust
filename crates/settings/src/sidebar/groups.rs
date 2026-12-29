@@ -9,6 +9,8 @@ pub(super) const GROUP_GAP: i32 = 6;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Group {
     System,
+    Apps,
+    Looks,
     About,
 }
 
@@ -16,6 +18,8 @@ impl Group {
     pub(super) fn title(self) -> &'static str {
         match self {
             Group::System => t!("Система", "System", ar: "النظام", ja: "システム", pt: "Sistema", zh: "系统", cs: "Systém", es: "Sistema", de: "System", fr: "Système", tr: "Sistem", tw: "系統", ko: "시스템", uk: "Система", pl: "System"),
+            Group::Apps => t!("Приложения и обновления", "Apps & updates", ar: "التطبيقات والتحديثات", ja: "アプリと更新", pt: "Apps e atualizações", zh: "应用与更新", cs: "Aplikace a aktualizace", es: "Aplicaciones y actualizaciones", de: "Apps & Updates", fr: "Applications et mises à jour", tr: "Uygulamalar ve güncellemeler", tw: "應用程式與更新", ko: "앱 및 업데이트", uk: "Програми та оновлення", pl: "Aplikacje i aktualizacje"),
+            Group::Looks => t!("Персонализация", "Personalization", ja: "個人用設定", pt: "Personalização", zh: "个性化", es: "Personalización", de: "Personalisierung", fr: "Personnalisation", tr: "Kişiselleştirme", tw: "個人化", ko: "개인 설정", uk: "Персоналізація", ar: "التخصيص", pl: "Personalizacja"),
             Group::About => t!("О системе", "About", ja: "バージョン情報", pt: "Sobre", zh: "关于", es: "Acerca de", de: "Info", fr: "À propos", tr: "Hakkında", tw: "關於", ko: "정보", uk: "Про систему", ar: "حول", pl: "Informacje"),
         }
     }
@@ -24,7 +28,9 @@ impl Group {
 /// Which sidebar section a page belongs to, keeping `PAGE_KEYS` / `ICONS` indices intact.
 pub(super) fn page_group(page: usize) -> Option<Group> {
     match page {
-        0..=APPS_PAGE => Some(Group::System),
+        0..=BT_PAGE => Some(Group::System),
+        APPS_PAGE..=SECURITY_PAGE => Some(Group::Apps),
+        PERSONAL_PAGE..=MENU_PAGE => Some(Group::Looks),
         ABOUT_PAGE => Some(Group::About),
         _ => None,
     }

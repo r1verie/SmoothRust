@@ -1,5 +1,5 @@
 //! Settings of Windows in a window of our own: WinRust's rust-settings (see licenses/winrust) in our look. Its pages
-//! are Display, Sound, Power & storage, Network, Bluetooth, Apps and About; `page_for` finds one by a word or an
+//! are listed in rows/pages.rs; `page_for` finds one by a word or an
 //! ms-settings: address. A page changes nothing until something on it is clicked.
 //! Esc goes back to the overview and closes from it, Up/Down change the page, Ctrl+K searches, Tab goes through a page.
 //! A new resolution, refresh rate, scale or arrangement is temporary: Enter keeps it, Esc or 15 s without a key goes back.
@@ -10,10 +10,13 @@ extern crate winrust_common;
 mod handlers;
 use handlers::*;
 mod audio;
+mod backdrop;
 mod bright;
 mod bt;
 mod chrome;
 mod com;
+mod default_apps;
+mod deskicon_rows;
 mod disk;
 mod display;
 mod events;
@@ -26,13 +29,17 @@ mod frame;
 mod fx;
 mod glass;
 mod hotspot;
+mod menu;
 mod net;
 mod netdata;
 mod overview;
 mod power;
 mod power_mode;
+mod security;
 mod sys;
+mod wall;
 mod wifi;
+mod wu;
 mod labels;
 mod rows;
 mod sidebar;
@@ -84,17 +91,26 @@ fn start_app_query(start: Option<usize>, arg: Option<&str>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Windows is as it was: what the right-click menu page blocked is there again. For when we are removed.
+pub fn give_back() {
+    menu::unblock_all();
+}
+
 pub const CLASS: &str = "SmoothSettings";
+static REVEAL: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
 static ICON: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(1);
 
 /// The window, until it closes; one that is open comes to the front instead. `args`: a page, or what a helper with
-/// administrator rights is to set. `icon`: see winrust_common::icons.
-pub fn run(args: &[String], icon: u16) {
+/// administrator rights is to set. `icon`: see winrust_common::icons. `show`: shows a file in its folder.
+pub fn run(args: &[String], icon: u16, show: fn(&str)) {
     match args.first().map(String::as_str) {
         Some("--set-dns") => std::process::exit(net::dns::run_cli(&args[1..])),
         Some("--set-ip") => std::process::exit(net::ip::run_cli(&args[1..])),
+        Some("--protect") => std::process::exit(security::run_cli(&args[1..])),
+        Some("--wu-install") => std::process::exit(wu::run_cli(&args[1..])),
         _ => {}
     }
+    let _ = REVEAL.set(show);
     ICON.store(icon, std::sync::atomic::Ordering::Relaxed);
     let start = start_page(args.first().map(String::as_str));
     let app_query = start_app_query(start, args.get(1).map(String::as_str));
@@ -123,7 +139,7 @@ pub fn run(args: &[String], icon: u16) {
         let inst = GetModuleHandleW(null());
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, hCursor: LoadCursorW(null_mut(), IDC_ARROW), lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
         RegisterClassW(&wc);
-        let p = winrust_common::place::centered(1010 * dpi / 96, 740 * dpi / 96);
+        let p = winrust_common::place::centered(1010 * dpi / 96, 790 * dpi / 96);
         let hwnd = CreateWindowExW(0, class.as_ptr(), wide(t!("Параметры", "Settings", ar: "الإعدادات", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定", uk: "Параметри", pl: "Ustawienia")).as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, null_mut(), null_mut(), inst, null());
         frame(hwnd);
         winrust_common::icons::apply(hwnd, icon);
@@ -134,7 +150,7 @@ pub fn run(args: &[String], icon: u16) {
         if win_dpi > 0 && win_dpi != dpi {
             APP.with_borrow_mut(|a| a.dpi = win_dpi);
             refresh_fonts();
-            let q = winrust_common::place::centered(1010 * win_dpi / 96, 740 * win_dpi / 96);
+            let q = winrust_common::place::centered(1010 * win_dpi / 96, 790 * win_dpi / 96);
             SetWindowPos(hwnd, null_mut(), q.x, q.y, q.w, q.h, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         let show = winrust_common::window_memory::restore(hwnd, "smooth-settings");
@@ -253,6 +269,10 @@ mod tests {
     fn every_page_has_its_keys() {
         assert_eq!(pages().len(), PAGE_KEYS.len());
         assert_eq!(page_for("ms-settings:network-status"), 3);
+        for (word, page) in [("ms-settings:defaultapps", DEFAULT_APPS_PAGE), ("ms-settings:appsfeatures", APPS_PAGE), ("ms-settings:windowsupdate", WU_PAGE), ("ms-settings:windowsdefender", SECURITY_PAGE),
+            ("ms-settings:personalization-background", WALL_PAGE), ("ms-settings:lockscreen", WALL_PAGE), ("wallpaper", WALL_PAGE), ("ms-settings:personalization-colors", PERSONAL_PAGE), ("ms-settings:themes", PERSONAL_PAGE), ("menu", MENU_PAGE)] {
+            assert_eq!(page_for(word), page, "{word}");
+        }
     }
 
     #[test]

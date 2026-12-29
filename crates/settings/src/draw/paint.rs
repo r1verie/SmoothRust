@@ -19,7 +19,7 @@ pub(super) fn forget_frame() { STILL.set(None); SCROLL.set(None); }
 
 pub(crate) unsafe fn invalidate_scroll(hwnd: HWND) {
     if let Some((w, h, dpi)) = STILL.get() && !NAV_DIRTY.get() {
-        let rows = APP.with_borrow(|a| a.dpi == dpi && !a.home && can_reuse(a));
+        let rows = APP.with_borrow(|a| a.dpi == dpi && !a.home && a.page != SECURITY_PAGE && can_reuse(a));
         if rows { SCROLL.set(ScrollArea::new(w, h, dpi)); }
     }
     if SCROLL.get().is_some() { SCROLL_DIRTY.set(true); }
@@ -161,6 +161,8 @@ unsafe fn render(hwnd: HWND, dc: HDC, rc: RECT, zoomed: bool, band: Option<Scrol
             IntersectClipRect(mem, view.left, view.top, view.right, view.bottom);
             if a.home {
                 overview::paint(mem, a, &t, cw, ch, scroll, &mut ink);
+            } else if a.page == SECURITY_PAGE && security::is_home() {
+                security::paint_home(mem, a, &t, cw, ch, scroll);
             } else {
                 paint_rows(mem, a, t, view, scroll, hover, &mut ink);
             }
@@ -195,7 +197,7 @@ unsafe fn render(hwnd: HWND, dc: HDC, rc: RECT, zoomed: bool, band: Option<Scrol
 unsafe fn paint_header(mem: HDC, a: &App, t: &Theme, cw: i32, app_search: bool, ink: &mut Ink) {
     let p = |v: i32| v * a.dpi / 96;
     let rd = |v: i32| if t.square { 0 } else { p(v) };
-    let (l, r) = col(cw, a.dpi);
+    let (mut l, r) = col(cw, a.dpi);
     let mut right = r;
     let Some(pg) = a.pages.get(a.page) else { return };
     unsafe {
@@ -208,10 +210,18 @@ unsafe fn paint_header(mem: HDC, a: &App, t: &Theme, cw: i32, app_search: bool, 
             });
             ink.icon(14.0, "\u{E721}", RECT { right: ed.left, ..box_r }, t.dim, DT_CENTER);
         }
+        if show_back(a) {
+            let (b, lit) = (back_rect(cw, a.dpi), fx::FX.with_borrow_mut(|f| f.back()));
+            glass::with_canvas(mem, |g| glass::field(g, b, t, rd(36), lit));
+            ink.icon(13.0, "\u{E72B}", b, t.fg, DT_CENTER);
+            l = b.right + p(12);
+        }
         let (name, sub) = if a.home {
             (overview::title().to_string(), overview::subtitle())
+        } else if a.page == SECURITY_PAGE && security::is_home() {
+            (pg.title.clone(), security::subtitle().to_string())
         } else {
-            let name = pg.title.clone();
+            let name = if a.page == SECURITY_PAGE { security::page_title() } else { pg.title.clone() };
             let heads: Vec<&str> = pg.rows.iter().filter_map(|r| if let Row::Header(s) = r { Some(s.as_str()) } else { None }).filter(|s| *s != pg.title && *s != name).collect();
             (name, heads.join(" • "))
         };

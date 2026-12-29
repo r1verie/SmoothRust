@@ -128,6 +128,14 @@ pub(crate) fn badge(page: usize) -> Option<Badge> {
             let n = bt::connected_count();
             (n > 0).then(|| Badge::Plain(n.to_string()))
         }
+        WU_PAGE => {
+            let found = wu::state().found?;
+            Some(match wu::available(&found) {
+                0 => Badge::Good("\u{2713}".into()),
+                n => Badge::Plain(n.to_string()),
+            })
+        }
+        SECURITY_PAGE => security::all_good().filter(|ok| !ok).map(|_| Badge::Warn),
         _ => None,
     }
 }

@@ -99,7 +99,8 @@ keys seek and change the volume, <kbd>F</kbd> fills the screen, and <kbd>G</kbd>
 that is installed. It is under *Open with*, and a switch in the settings makes it open films and music in the file manager.
 
 **PC Settings** has the everyday settings of Windows in one quick window: display, sound (also for each app), power and storage, network and Wi-Fi, Bluetooth, installed
-apps and what is in this PC. <kbd>Ctrl</kbd>+<kbd>K</kbd> searches them. A new resolution or refresh rate goes back after 15 seconds unless you keep it. The settings of
+apps, default apps, Windows Update, security, light and dark, desktop icons, wallpapers and the lock screen, what programs add to the right-click menu, and what is in this
+PC. It turns protection on, never off: for that it opens Windows Security. <kbd>Ctrl</kbd>+<kbd>K</kbd> searches them. A new resolution or refresh rate goes back after 15 seconds unless you keep it. The settings of
 Windows stay where they are, also under <kbd>Win</kbd>+<kbd>I</kbd>.
 
 **Shortcuts of your own** open an app, a folder or a file from anywhere: right-click it in Start and choose *Keyboard shortcut…*, or add it on the *Shortcuts* page of the

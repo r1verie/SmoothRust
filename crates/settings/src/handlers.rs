@@ -49,24 +49,27 @@ pub(super) unsafe fn on_mousemove(hwnd: HWND, lp: LPARAM) -> LRESULT {
             }
             return 0; // rows under an open list do not light up
         }
-        let (changed, nav_changed) = APP.with_borrow_mut(|a| {
+        let (changed, nav_changed, on_back) = APP.with_borrow_mut(|a| {
             let p = |v: i32| v * a.dpi / 96;
             let nav = if x < p(SIDE) { sidebar::at(a, x, y, rc.bottom) } else { None };
             let now = if x < p(SIDE) || (chrome::on_track(a, rc.right, x, y) && view_max(a, rc.right, rc.bottom) > 0) {
                 None
             } else if a.home {
                 overview::at(a, rc.right, x, y).map(|p| p.0)
+            } else if a.page == SECURITY_PAGE && security::is_home() {
+                security::card_at(rc.right, a.dpi, a.scroll, x, y)
             } else {
-                a.pages.get(a.page).and_then(|pg| row_at_scrolled(a, rc.right, x, y).filter(|&i| !matches!(pg.rows[i], Row::Info(..) | Row::Header(_) | Row::Arrange(_))))
+                a.pages.get(a.page).and_then(|pg| row_at_scrolled(a, rc.right, x, y).filter(|&i| !matches!(pg.rows[i], Row::Info(..) | Row::Header(_) | Row::Arrange(_) | Row::State(..) | Row::Preview(_) | Row::Detail(menu::Detail::Info(..)))))
             };
             let changed = std::mem::replace(&mut a.hover, now) != now;
             if changed {
                 a.keyed = None;
             }
             let nav_changed = std::mem::replace(&mut a.nav_hover, nav) != nav;
-            (changed, nav_changed)
+            (changed, nav_changed, show_back(a) && PtInRect(&back_rect(rc.right, a.dpi), POINT { x, y }) != 0)
         });
-        if changed {
+        let back = fx::FX.with_borrow_mut(|f| std::mem::replace(&mut f.back_hover, on_back) != on_back);
+        if changed || back {
             InvalidateRect(hwnd, null(), 0);
         } else if nav_changed {
             draw::invalidate_sidebar(hwnd, rc);
@@ -169,9 +172,36 @@ pub(super) unsafe fn on_lbuttondown(hwnd: HWND, lp: LPARAM) -> LRESULT {
                         sys::announce_theme();
                     } else if k == ext::INET {
                         ext::proxy_changed();
+                    } else if k == winrust_common::deskicons::SETTINGS_KEY {
+                        deskicon_rows::changed();
                     }
                 }
             }
+            Some(Act::Menu(clsid, on)) => {
+                menu::set(&clsid, on);
+                refresh_page(hwnd);
+            }
+            Some(Act::MenuToggle(clsid)) => {
+                menu::toggle_open(&clsid);
+                refresh_page(hwnd);
+                if menu::is_open(&clsid) {
+                    let mut rc: RECT = std::mem::zeroed();
+                    GetClientRect(hwnd, &mut rc);
+                    APP.with_borrow_mut(|a| {
+                        let ch = rc.bottom * 96 / a.dpi.max(1);
+                        if let Some(pg) = a.pages.get(a.page) {
+                            a.scroll = reveal_open_menu(&pg.rows, a.scroll, ch);
+                        }
+                    });
+                    InvalidateRect(hwnd, null(), 0);
+                }
+            }
+            Some(Act::SecCard(i)) => {
+                if security::click_card(hwnd, i) {
+                    renew(hwnd);
+                }
+            }
+            Some(Act::Home) => go_home(hwnd),
             Some(Act::Wifi(n)) => wifi_click(hwnd, n),
             Some(Act::Adapter(name)) => {
                 EXPANDED.with_borrow_mut(|e| *e = if e.as_deref() == Some(name.as_str()) { None } else { Some(name) });

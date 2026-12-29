@@ -10,17 +10,17 @@ mod layout;
 mod pages;
 mod system;
 
-pub(super) use layout::{max_scroll, row_at, row_height, row_top, row_tops};
+pub(super) use layout::{max_scroll, reveal_open_menu, row_at, row_height, row_top, row_tops};
 
 pub(super) use devices::{
-    bars, bt_rows, display_rows, network_rows, power_rows, sound_rows, wifi_offline,
+    bars, bt_rows, display_rows, hinted, network_rows, power_rows, sound_rows, toggle_row, wifi_offline,
 };
-pub(super) use pages::{drive_used_text, pages_for};
+pub(super) use pages::{drive_used_text, pages_for, wall_rows};
 #[cfg(test)]
 pub(super) use pages::pages;
 #[cfg(test)]
 pub(super) use system::{apps_rows, fallback_unmatched_auto_query};
-pub(super) use system::{dynamic, filter_apps, normalize_app_query};
+pub(super) use system::{dynamic, filter_apps, menu_rows, normalize_app_query, wu_rows};
 
 #[cfg(test)]
 mod tests {

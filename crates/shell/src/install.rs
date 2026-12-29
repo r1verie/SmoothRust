@@ -211,6 +211,7 @@ pub fn uninstall() -> Done {
     std::thread::sleep(Duration::from_millis(1500));
     crate::parts::give_folders();
     crate::parts::offer(false, false, false);
+    rust_settings::give_back();
     taskbar::restore();
     set_autostart(false)?;
     if keys_file().exists() {

@@ -406,6 +406,7 @@ dependencies = [
  "windows-collections",
  "windows-sys 0.61.2",
  "winrust-common",
+ "winrust-picker",
 ]
 
 [[package]]

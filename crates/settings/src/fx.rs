@@ -15,6 +15,8 @@ pub(super) struct Fx {
     jump: bool, // the next frame shows the scroll position at once, see `jump`
     wheel: f32, // the part of a wheel step smaller than a pixel
     rest: f32,  // the same for the open list and the sidebar
+    pub back_hover: bool,
+    back: f32,
     moving: bool,
     dt: f32,
     still: bool, // Windows' "animation effects" are off
@@ -61,6 +63,7 @@ impl Fx {
         self.row = (None, 0.0);
         self.switches.clear();
         self.scroll = 0.0;
+        self.back_hover = false;
     }
     /// How far the view has come in, 0..1 (linear).
     pub(super) fn appear(&mut self) -> f32 {
@@ -70,6 +73,10 @@ impl Fx {
         let t = self.shown.map_or(0.0, |s| s.elapsed().as_secs_f32() / 0.22);
         self.moving |= t < 1.0;
         t.clamp(0.0, 1.0)
+    }
+    pub(super) fn back(&mut self) -> f32 {
+        self.back = self.step(self.back, self.back_hover as u8 as f32, 16.0);
+        self.back
     }
     pub(super) fn row_hover(&mut self, i: Option<usize>) -> f32 {
         if self.row.0 != i {

@@ -1,7 +1,37 @@
-//! Drawing of the command rows.
+//! Drawing of the command rows and of those of the right-click menu.
 
 use super::cache::program_icon;
 use super::*;
+
+/// The label, subtitle and expand arrow of a right-click menu handler; its switch is drawn by the caller.
+pub(crate) fn menu_row(ink: &mut Ink, e: &menu::Entry, r: RECT, inner: RECT, t: &Theme, p: &dyn Fn(i32) -> i32) {
+    let open = menu::is_open(&e.clsid);
+    let lr = RECT { right: inner.right - p(78), ..inner };
+    row_label(ink, &e.name, Some(&e.subtitle), r, lr, t.fg, t.dim, p);
+    let arrow = RECT { left: inner.right - p(74), right: inner.right - p(50), ..inner };
+    ink.icon(13.0, if open { "\u{E70D}" } else { "\u{E76C}" }, arrow, if open { t.accent } else { t.dim }, DT_CENTER);
+}
+
+/// One indented, compact detail line under an expanded handler: a muted label on the left, its value on the right;
+/// the file line gets the folder button that shows the module in Explorer.
+pub(crate) unsafe fn paint_detail(ink: &mut Ink, mem: HDC, a: &App, t: &Theme, d: &menu::Detail, r: RECT, inner: RECT, p: &dyn Fn(i32) -> i32) {
+    let inner = RECT { left: inner.left + p(DETAIL_INDENT), ..inner };
+    let font = a.fonts[0];
+    match d {
+        menu::Detail::Info(label, value) => {
+            let lw = unsafe { text_width(mem, font, label) }.min(((inner.right - inner.left) / 2).max(0));
+            ink.body(13.0, label, RECT { right: inner.left + lw, ..inner }, t.dim, DT_LEFT);
+            ink.body(13.0, value, RECT { left: inner.left + lw + p(12), ..inner }, t.fg, DT_RIGHT);
+        }
+        menu::Detail::File { label, path } => {
+            let right = inner.right - p(SIDE_BTN) - p(10);
+            let lw = unsafe { text_width(mem, font, label) }.min(((right - inner.left) / 2).max(0));
+            ink.body(13.0, label, RECT { right: inner.left + lw, ..inner }, t.dim, DT_LEFT);
+            ink.body(13.0, path, RECT { left: inner.left + lw + p(12), right, ..inner }, t.fg, DT_RIGHT);
+            unsafe { side_button(ink, mem, r, inner.right, t, a.dpi, "\u{E8B7}", t.fg) };
+        }
+    }
+}
 
 /// The button at the right end of a row: a folder (shows the file in Explorer) or a trash can.
 #[allow(clippy::too_many_arguments)]
@@ -35,14 +65,16 @@ pub(crate) unsafe fn paint_item(mem: HDC, ink: &mut Ink, a: &App, t: &Theme, r: 
     let lw = unsafe { text_width(mem, a.fonts[0], label) }.min((avail - vw).max(avail / 2));
     let lr = RECT { right: if hint.is_some() { (inner.right - if reveal { btn + p(16) } else { p(28) } - vw).max(inner.left + lw) } else { inner.left + lw }, ..inner };
     row_label(ink, label, hint, r, lr, if armed { t.bad } else { t.fg }, t.dim, p);
-    let color = if armed { t.bad } else if matches!(cmd, Cmd::Portal) || matches!(cmd, Cmd::Vpn(v) if v.on) || value == t!("Подключено", "Connected", ar: "متصل", ja: "接続済み", pt: "Conectado", zh: "已连接", cs: "Připojeno", es: "Conectado", de: "Verbunden", fr: "Connecté", tr: "Bağlı", tw: "已連線", ko: "연결됨", uk: "Підключено", pl: "Połączono") { t.accent } else { t.dim };
+    let default = match cmd { Cmd::DefaultApps(Some(_), done) => Some(*done), _ => None };
+    let color = if armed { t.bad } else if default == Some(true) { sidebar::good(t) } else if default == Some(false) || matches!(cmd, Cmd::Portal) || matches!(cmd, Cmd::Vpn(v) if v.on) || value == t!("Подключено", "Connected", ar: "متصل", ja: "接続済み", pt: "Conectado", zh: "已连接", cs: "Připojeno", es: "Conectado", de: "Verbunden", fr: "Connecté", tr: "Bağlı", tw: "已連線", ko: "연결됨", uk: "Підключено", pl: "Połączono") { t.accent } else { t.dim };
     let value_right = inner.right - if reveal { btn + p(12) } else { p(22) };
     ink.body(14.5, &value, RECT { left: inner.left + lw + p(16), right: value_right, ..inner }, color, DT_RIGHT);
     if reveal {
         let (glyph, color) = ("\u{E74D}", if armed { t.bad } else { t.dim });
         unsafe { side_button(ink, mem, r, inner.right, t, a.dpi, glyph, color) };
     } else {
-        // an unfolded list points down
-        ink.icon(13.0, if matches!(cmd, Cmd::BtScan(true)) { "\u{E70D}" } else { "\u{E76C}" }, inner, t.dim, DT_RIGHT);
+        // an unfolded list points down; what is the default has a check
+        let glyph = if matches!(cmd, Cmd::BtScan(true)) { "\u{E70D}" } else if default == Some(true) { "\u{E73E}" } else { "\u{E76C}" };
+        ink.icon(13.0, glyph, inner, if default.is_some() { color } else { t.dim }, DT_RIGHT);
     }
 }

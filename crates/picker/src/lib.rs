@@ -188,8 +188,13 @@ unsafe fn run(h: HWND,v: &View,folder: PathBuf, filters:&[(&str,&str)], host:HWN
 /// Keep the last folder in this UI thread only. Do not feed an explicit switch
 /// to the Windows dialog back into the companion.
 pub fn choose(owner: HWND, spec: &str, fallback: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    choose_from(owner, None, spec, fallback)
+}
+
+/// `choose`, in the folder `first` the first time.
+pub fn choose_from(owner: HWND, first: Option<&Path>, spec: &str, fallback: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     thread_local! { static LAST: RefCell<Option<PathBuf>> = const { RefCell::new(None) }; }
-    let start=LAST.with_borrow(Clone::clone);
+    let start=LAST.with_borrow(Clone::clone).or_else(|| first.map(Path::to_owned));
     let file=match open(owner,start.as_deref(),spec,false) {
         Choice::Cancel=>return None,
         Choice::File(path)=>path,
@@ -236,11 +241,11 @@ pub fn open(owner: HWND, folder: Option<&Path>, spec: &str, external: bool) -> C
         let dpi=owner_dpi(owner);
         let width=(860*dpi/96).min(r.right-r.left);
         let height=(570*dpi/96).min(r.bottom-r.top);
-        let title=format!("{}  ·  WinRust Explorer",t!("Открыть","Open", ar: "فتح",ja:"開く",pt:"Abrir",zh:"打开", es: "Abrir",tw:"開啟", uk: "Відкрити", de: "Öffnen", pl: "Otwórz"));
+        let title=t!("Открыть","Open", ar: "فتح",ja:"開く",pt:"Abrir",zh:"打开", es: "Abrir",tw:"開啟", uk: "Відкрити", de: "Öffnen", pl: "Otwórz");
         // Cross-process ownership attaches the input queues. Keep the host free
         // to process its hide request and its own validation messages.
         let (parent,host)=if external { (null_mut(),owner) } else { (owner,null_mut()) };
-        let h=CreateWindowExW(WS_EX_DLGMODALFRAME|WS_EX_CONTROLPARENT,class.as_ptr(),w(&title).as_ptr(),
+        let h=CreateWindowExW(WS_EX_DLGMODALFRAME|WS_EX_CONTROLPARENT,class.as_ptr(),w(title).as_ptr(),
             WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_THICKFRAME|WS_CLIPCHILDREN,(r.left+r.right-width)/2,(r.top+r.bottom-height)/2,width,height,parent,null_mut(),instance,null());
         if h.is_null() { return Choice::Windows; }
         let font=|face:&str| CreateFontW(-15*dpi/96,0,0,0,400,0,0,0,DEFAULT_CHARSET as _,0,0,CLEARTYPE_QUALITY as _,0,w(face).as_ptr());

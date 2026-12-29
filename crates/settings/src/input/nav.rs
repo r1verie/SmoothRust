@@ -62,7 +62,7 @@ unsafe fn show_page(hwnd: HWND) {
                     p.rows = rows;
                 }
                 // the overview and the pages of cards light up a card, not a row
-                let cards = a.home;
+                let cards = a.home || a.page == SECURITY_PAGE && security::is_home();
                 a.hover = a.hover.filter(|&i| cards || a.pages.get(a.page).is_some_and(|p| i < p.rows.len()));
             }
         });
@@ -89,6 +89,12 @@ pub(crate) unsafe fn goto(hwnd: HWND, i: usize) {
                 a.apps = None; // read the programs again
             }
         });
+        security::close_view();
+        match i {
+            SECURITY_PAGE => security::forget(),
+            WALL_PAGE => backdrop::forget(),
+            _ => {}
+        }
         if i != BT_PAGE {
             bt::fold();
         }
@@ -96,6 +102,7 @@ pub(crate) unsafe fn goto(hwnd: HWND, i: usize) {
         // Reads below can pump messages: the first paint of the page must already know that it is new.
         fx::FX.with_borrow_mut(|f| f.enter());
         match i {
+            WALL_PAGE => wall::lock::refresh(ping),
             APPS_PAGE => {
                 open_app_search(hwnd);
                 ext::read_programs(ping);
@@ -126,9 +133,29 @@ pub(crate) unsafe fn start_drag(hwnd: HWND, dial: Dial, l: i32, r: i32, x: i32) 
     unsafe { SetCapture(hwnd) };
 }
 
-/// Back to the overview.
+/// From a sub-page of Security back to its cards.
+pub(crate) unsafe fn close_subview(hwnd: HWND) -> bool {
+    if !APP.with_borrow(show_back) {
+        return false;
+    }
+    security::close_view();
+    unsafe { renew(hwnd) };
+    true
+}
+
+/// Another sub-page of the page on screen: from its top.
+pub(crate) unsafe fn renew(hwnd: HWND) {
+    APP.with_borrow_mut(|a| (a.scroll, a.hover, a.armed) = (0, None, None));
+    fx::FX.with_borrow_mut(|f| f.enter());
+    unsafe { refresh_page(hwnd) };
+}
+
+/// Back to the overview, or from a sub-page of Security to its cards.
 pub(crate) unsafe fn go_home(hwnd: HWND) {
     unsafe {
+        if close_subview(hwnd) {
+            return;
+        }
         close_prompt(hwnd);
         let search = GetDlgItem(hwnd, APP_SEARCH);
         if !search.is_null() {
@@ -157,6 +184,8 @@ pub(crate) unsafe fn go_home(hwnd: HWND) {
 pub(crate) fn view_max(a: &App, cw: i32, ch: i32) -> i32 {
     if a.home {
         overview::max_scroll(cw, ch, a.dpi)
+    } else if a.page == SECURITY_PAGE && security::is_home() {
+        security::home_max_scroll(cw, ch, a.dpi.max(1))
     } else {
         max_scroll(a.pages.get(a.page).map_or(&[][..], |p| p.rows.as_slice()), ch * 96 / a.dpi.max(1))
     }

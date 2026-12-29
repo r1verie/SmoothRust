@@ -22,6 +22,7 @@ pub(crate) fn stale() {
     super::paint::forget_frame();
     VALUES.with_borrow_mut(HashMap::clear);
     audio::forget();
+    security::stale();
 }
 
 pub(super) fn value(i: usize, read: impl FnOnce() -> Value) -> Value {

@@ -1,6 +1,6 @@
 //! Shared UI row, command, action, prompt, and geometry types for rust-settings.
 
-use crate::{audio, bright, ext, net, overview, power, sidebar, wifi};
+use crate::{audio, bright, ext, menu, net, overview, power, sidebar, wifi, wu};
 use windows_sys::Win32::Foundation::RECT;
 
 pub(crate) enum Row {
@@ -25,6 +25,16 @@ pub(crate) enum Row {
     /// a right click disconnects or forgets a saved one.
     Wifi(wifi::Net, String),
     /// Wraps a row with a muted second-line description inside `ROW_H`.
+    /// A status that cannot be clicked: label, text, colour (green check: done).
+    State(String, String, Tone),
+    /// A right-click menu extension: its switch blocks or unblocks the CLSID; a click elsewhere expands its details.
+    Menu(menu::Entry),
+    /// A compact, indented detail line under an expanded right-click menu entry.
+    Detail(menu::Detail),
+    /// An optional Windows update, or all of them (command, title, picked): its switch picks it for "Install selected".
+    Optional(Cmd, String, bool),
+    /// One of the four slots of the wallpaper's picture, drawn like `Arrange`.
+    Preview(u8),
     Hint(Box<Row>, String),
 }
 /// What a slider sets.
@@ -52,6 +62,13 @@ impl Dial {
     }
 }
 /// A slider being dragged and the ends of its bar (device px).
+/// How a `Row::State` shows its value: good (green with a check) or needs a look (accent).
+#[derive(Clone, Copy)]
+pub(crate) enum Tone {
+    Good,
+    Todo,
+}
+
 pub(crate) struct Drag {
     pub(crate) dial: Dial,
     pub(crate) l: i32,
@@ -90,6 +107,10 @@ pub(crate) enum Op {
     Hot,    // mobile hotspot on/off
     HotName, // asks for the hotspot's network name
     HotPass, // asks for the hotspot's password
+    PictureScreen, PictureFit, // which display "Choose a picture…" acts on, and how the picture is laid over it
+    DeskColor, // a solid color as the desktop background
+    WallpaperLink, // the picture behind the link on the clipboard
+    FwDomain, FwPrivate, FwPublic, SmartScreen, Pua, EdgeSmartScreen, EdgePua,
 }
 
 #[derive(Clone)]
@@ -113,6 +134,25 @@ pub(crate) enum Cmd {
     NativeSettings(&'static str),
     /// Opens the Windows Network Connection Status (when `up`) or Properties dialog for an adapter GUID.
     AdapterStatus(String, bool),
+    Check,
+    Install(wu::Which),
+    PickUpdate(String),
+    PickAllUpdates, // every optional update
+    Wallpaper, LockWallpaper, LockFromDesktop,
+    /// Opens a site with free wallpapers in the browser.
+    WallpaperSite(&'static str),
+    /// Opens Windows' own page of default apps, at this registered app or at the top; `true`: it is already the default.
+    DefaultApps(Option<&'static str>, bool),
+    /// Opens a page of Windows' own Settings.
+    WindowsPage(&'static str),
+    /// Defender's command line tool with these arguments.
+    Defender(&'static [&'static str]),
+    /// Opens a page of Windows Security (`windowsdefender://`).
+    DefenderUri(&'static str),
+    /// Asks for a folder and scans it.
+    ScanFolder,
+    /// Shows this file in the file manager.
+    Reveal(String),
 }
 pub(crate) struct Page {
     pub(crate) title: String,
@@ -187,4 +227,10 @@ pub(crate) enum Act {
     Arr(i32, i32),
     Wifi(wifi::Net),
     Adapter(String),
+    /// Toggles the switch of a right-click menu handler (blocks or unblocks its CLSID).
+    Menu(String, bool),
+    /// Opens or closes the details of a right-click menu handler.
+    MenuToggle(String),
+    SecCard(usize),
+    Home,
 }

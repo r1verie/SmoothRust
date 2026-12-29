@@ -15,7 +15,10 @@ thread_local! {
 pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            WM_DISPLAYCHANGE | WM_DEVICECHANGE | WM_SETTINGCHANGE => frame::forget_rate(),
+            WM_DISPLAYCHANGE | WM_DEVICECHANGE | WM_SETTINGCHANGE => {
+                frame::forget_rate();
+                backdrop::forget(); // another picture, or another display
+            }
             WM_SIZE if wp as u32 == SIZE_MINIMIZED => {
                 // There may be no final paint to stop the animation thread.
                 // Leave the display rollback countdown and operation timeouts alone.
@@ -166,7 +169,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             // one page a tick: input and painting go on in between
             WM_TIMER if wp == FILL_TIMER => {
-                let next = APP.with_borrow(|a| (0..a.pages.len()).find(|&i| a.pages[i].rows.is_empty() && i != APPS_PAGE && !a.filled.contains(&i)));
+                let next = APP.with_borrow(|a| (0..a.pages.len()).find(|&i| a.pages[i].rows.is_empty() && !matches!(i, APPS_PAGE | DEFAULT_APPS_PAGE) && !a.filled.contains(&i)));
                 match next {
                     Some(i) => {
                         APP.with_borrow_mut(|a| a.filled.push(i)); // one that stays empty is not asked again
@@ -238,7 +241,8 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_MOUSEMOVE => on_mousemove(hwnd, lp),
             WM_MOUSELEAVE => {
                 let (cleared, nav) = APP.with_borrow_mut(|a| (a.hover.take().is_some(), a.nav_hover.take().is_some()));
-                if cleared {
+                let back = fx::FX.with_borrow_mut(|f| std::mem::take(&mut f.back_hover));
+                if cleared || back {
                     InvalidateRect(hwnd, null(), 0);
                 } else if nav {
                     let mut rc = RECT::default();

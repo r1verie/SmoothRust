@@ -38,6 +38,13 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     bt::unpair(id, ping);
                 }
             }
+            // many drivers at once
+            Cmd::Install(wu::Which::All) => {
+                if once_more(label) {
+                    wu::install(wu::Which::All, ping);
+                    ping();
+                }
+            }
             c => {
                     APP.with_borrow_mut(|a| a.armed = None);
                 match c {
@@ -96,12 +103,45 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                             say(t!("Не удалось открыть состояние адаптера", "Could not open adapter status", ar: "تعذّر فتح حالة المحوّل", ja: "アダプターの状態を開けませんでした", pt: "Não foi possível abrir o status do adaptador", zh: "无法打开适配器状态", cs: "Nepodařilo se otevřít stav adaptéru", es: "No se pudo abrir el estado del adaptador", de: "Adapterstatus konnte nicht geöffnet werden", fr: "Impossible d’ouvrir l’état de la carte", tr: "Bağdaştırıcı durumu açılamadı", tw: "無法開啟介面卡狀態", ko: "어댑터 상태를 열 수 없습니다", uk: "Не вдалося відкрити стан адаптера", pl: "Nie udało się otworzyć stanu karty").into());
                         }
                     }
+                    Cmd::Check => {
+                        wu::check(ping);
+                        ping();
+                    }
+                    Cmd::Install(which) => {
+                        wu::install(which, ping);
+                        ping();
+                    }
+                    Cmd::PickUpdate(id) => wu::pick(&id),
+                    Cmd::PickAllUpdates => wu::pick_all(),
+                    Cmd::Wallpaper => backdrop::choose(hwnd),
+                    Cmd::LockWallpaper => wall::lock::choose(hwnd),
+                    Cmd::LockFromDesktop => wall::lock::set_from_desktop(),
+                    Cmd::WallpaperSite(url) => wall::link::open_site(url),
+                    Cmd::WindowsPage(uri) => winrust_common::settings::open_native(uri),
+                    Cmd::DefaultApps(app, _) => default_apps::open(app),
+                    Cmd::Defender(args) => security::defender(args.iter().map(|a| a.to_string()).collect()),
+                    Cmd::ScanFolder => {
+                        if let Some(folder) = sys::pick_folder(hwnd) {
+                            security::defender(["-Scan", "-ScanType", "3", "-File"].iter().map(|a| a.to_string()).chain([folder]).collect());
+                        }
+                    }
+                    Cmd::DefenderUri(uri) => security::open_uri(hwnd, uri),
+                    Cmd::Reveal(path) => {
+                        if !reveal(&path) {
+                            say(t!("Не удалось открыть проводник", "Could not open File Explorer", ar: "تعذر فتح مستكشف الملفات", ja: "エクスプローラーを開けませんでした", pt: "Não foi possível abrir o Explorador de Arquivos", zh: "无法打开文件资源管理器", es: "No se pudo abrir el Explorador de archivos", de: "Datei-Explorer konnte nicht geöffnet werden", fr: "Impossible d’ouvrir l’Explorateur de fichiers", tr: "Dosya Gezgini açılamadı", tw: "無法開啟檔案總管", ko: "파일 탐색기를 열 수 없습니다", uk: "Не вдалося відкрити Провідник", pl: "Nie udało się otworzyć Eksploratora plików").into());
+                        }
+                    }
                     Cmd::Uninstall(..) | Cmd::BtDevice(_) | Cmd::BtRemove(_) => {}
                 }
             }
         }
         refresh_page(hwnd);
     }
+}
+
+/// Shows a file where folders open: in our file manager, or in Explorer.
+fn reveal(path: &str) -> bool {
+    REVEAL.get().map_or_else(|| winrust_common::launch::explorer_select(path), |show| { show(path); true })
 }
 
 #[cfg(test)]

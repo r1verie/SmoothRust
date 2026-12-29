@@ -2,6 +2,7 @@
 //! whether Windows sees the internet through each (Network List Manager), plus DNS configuration in `dns`.
 pub mod dns;
 mod dns_apply;
+pub(crate) use dns_apply::run_elevated_args;
 pub mod ip;
 mod ip_apply;
 pub mod status;

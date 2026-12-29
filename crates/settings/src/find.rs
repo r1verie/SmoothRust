@@ -8,11 +8,13 @@ use windows_sys::Win32::Globalization::{NormalizationD, NormalizeString};
 /// What a row is called; None for the pictures (they are found by the header above them).
 pub(super) fn label(row: &Row) -> Option<&str> {
     match row {
-        Row::Toggle { label, .. } | Row::Info(label, _) | Row::Cycle(label, ..) | Row::Slider(label, ..) | Row::Item(label, ..) | Row::Switch(label, ..) | Row::Header(label) => Some(label),
+        Row::Toggle { label, .. } | Row::Info(label, _) | Row::Cycle(label, ..) | Row::Slider(label, ..) | Row::Item(label, ..) | Row::Switch(label, ..) | Row::State(label, ..) | Row::Header(label) => Some(label),
         Row::Adapter(ad, _) => Some(&ad.name),
         Row::Wifi(n, _) => Some(&n.ssid),
+        Row::Menu(e) => Some(&e.name),
+        Row::Optional(_, title, _) => Some(title),
         Row::Hint(inner, _) => label(inner),
-        Row::Arrange(_) => None,
+        Row::Detail(_) | Row::Arrange(_) | Row::Preview(_) => None,
     }
 }
 
@@ -73,7 +75,11 @@ pub(super) fn hits_with(pages: &[Page], query: &str) -> Vec<Hit> {
         if rank(&words, &pg.title, "", "").is_some() || PAGE_KEYS[page].iter().any(|k| k.starts_with(&query)) {
             hits.push((0, Hit { page, section: String::new(), name: String::new() }));
         }
-        if page == APPS_PAGE {
+        if page == SECURITY_PAGE {
+            let views = security::view_titles().into_iter().filter_map(|name| Some((rank(&words, &name, "", &pg.title)?, name)));
+            hits.extend(views.map(|(n, name)| (n, Hit { page, section: String::new(), name })));
+        }
+        if matches!(page, APPS_PAGE | SECURITY_PAGE) {
             continue;
         }
         let mut section = "";
@@ -115,6 +121,11 @@ pub(super) fn place(rows: &[Row], section: &str, name: &str) -> Option<usize> {
 pub(super) unsafe fn open(hwnd: HWND, page: usize, section: String, name: String) {
     unsafe {
         goto(hwnd, page); // reads the page's rows: the found one may be at another place now
+        if page == SECURITY_PAGE {
+            security::open_view(&name);
+            refresh_page(hwnd);
+            return;
+        }
         APP.with_borrow_mut(|a| {
             if !name.is_empty() {
                 let top = a.pages.get(page).and_then(|p| place(&p.rows, &section, &name).map(|i| row_top(&p.rows, i.saturating_sub(1))));

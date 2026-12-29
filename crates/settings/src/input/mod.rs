@@ -33,6 +33,12 @@ pub(super) fn click(x: i32, y: i32, cw: i32, ch: i32) -> Option<Act> {
         if a.home {
             return overview::at(a, cw, x, y).map(|(i, part, r)| Act::Part(i, part, r));
         }
+        if show_back(a) && unsafe { PtInRect(&back_rect(cw, a.dpi), POINT { x, y }) } != 0 {
+            return Some(Act::Home);
+        }
+        if a.page == SECURITY_PAGE && security::is_home() {
+            return security::card_at(cw, a.dpi, a.scroll, x, y).map(Act::SecCard);
+        }
         let rows = &a.pages.get(a.page)?.rows;
         let idx = row_at_scrolled(a, cw, x, y)?;
         let row = match rows.get(idx)? {
@@ -59,7 +65,10 @@ pub(super) fn click(x: i32, y: i32, cw: i32, ch: i32) -> Option<Act> {
             Row::Wifi(n, _) => Some(Act::Wifi(n.clone())),
             Row::Adapter(ad, _) => Some(Act::Adapter(ad.name.clone())),
             Row::Switch(_, _, op) => Some(Act::Do(*op)),
-            Row::Info(..) | Row::Header(_) | Row::Hint(..) => None,
+            Row::Menu(e) => menu::click(e, x, cw, a.dpi),
+            Row::Detail(d) => menu::click_detail(d),
+            Row::Optional(cmd, ..) => Some(Act::Cmd(cmd.clone())),
+            Row::Info(..) | Row::Header(_) | Row::State(..) | Row::Preview(_) | Row::Hint(..) => None,
         }
     })
 }
@@ -103,6 +112,10 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
                 bt::set_bluetooth(!on, ping);
             }
         }
+        Op::PictureScreen => backdrop::next(),
+        Op::DeskColor => wall::pick_color(_hwnd),
+        Op::WallpaperLink => wall::link::start(_hwnd),
+        Op::FwDomain | Op::FwPrivate | Op::FwPublic | Op::SmartScreen | Op::Pua | Op::EdgeSmartScreen | Op::EdgePua => security::switch(_hwnd, op),
         Op::Air => {
             if let Some(on) = bt::state().air {
                 bt::set_airplane(!on, ping);
@@ -147,7 +160,7 @@ mod nav;
 
 pub(super) use commands::{run_cmd};
 pub(super) use nav::{
-    clamp_scroll, go_home, goes_back, fill, goto, net_arrived, refresh_page, start_drag, view_max,
+    clamp_scroll, go_home, goes_back, fill, goto, net_arrived, refresh_page, renew, start_drag, view_max,
 };
 
 #[cfg(test)]

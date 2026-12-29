@@ -1,6 +1,6 @@
 //! The rows of a page: their cards, texts, switches, sliders, fields and pictures.
 
-use super::cache::program_icon;
+use super::cache::{preview_picture, program_icon};
 use super::values::{Value, groups, value, value_switch, value_text};
 use super::*;
 
@@ -46,7 +46,7 @@ pub(super) unsafe fn paint_rows(mem: HDC, a: &App, t: Theme, view: RECT, scroll:
             }
             let first = i == 0 || heads[i - 1];
             glass::with_canvas(mem, |g| {
-                if !first && !matches!(row, Row::Arrange(1..)) {
+                if !first && !matches!(row, Row::Arrange(1..) | Row::Preview(1..) | Row::Detail(_)) {
                     glass::fill_rounded_on(g, RECT { bottom: r.top + 1, ..inner }, t.fg, 0.09, 0);
                 }
                 if found == Some(i) {
@@ -62,6 +62,32 @@ pub(super) unsafe fn paint_rows(mem: HDC, a: &App, t: Theme, view: RECT, scroll:
             let (row, hint) = match row { Row::Hint(inner, h) => (inner.as_ref(), Some(h.as_str())), r => (r, None) };
             match row {
                 Row::Header(_) | Row::Hint(..) => {}
+                Row::Menu(e) => {
+                    menu_row(ink, e, r, inner, &t, &p);
+                    switch(i, inner, r, Some(e.on));
+                }
+                Row::Detail(d) => paint_detail(ink, mem, a, &t, d, r, inner, &p),
+                Row::Optional(_, title, on) => {
+                    ink.body(14.5, title, RECT { right: inner.right - p(60), ..inner }, t.fg, DT_LEFT);
+                    switch(i, inner, r, Some(*on));
+                }
+                Row::State(label, value, tone) => {
+                    let (color, check) = match tone {
+                        Tone::Good => (sidebar::good(&t), true),
+                        Tone::Todo => (if t.themed { t.warn } else { t.accent }, false),
+                    };
+                    let vr = inner.right - if check { p(22) } else { 0 };
+                    // with a hint the value is short and the label a long title: the label gets the rest
+                    let lr = match hint {
+                        Some(_) => (vr - text_width(mem, body, value) - p(16)).max(inner.left),
+                        None => inner.left + text_width(mem, body, label).min((inner.right - inner.left) / 2),
+                    };
+                    row_label(ink, label, hint, r, RECT { right: lr, ..inner }, t.fg, t.dim, &p);
+                    ink.body(14.5, value, RECT { left: lr + p(16), right: vr, ..inner }, color, DT_RIGHT);
+                    if check {
+                        ink.icon(13.0, "\u{E73E}", inner, color, DT_RIGHT);
+                    }
+                }
                 Row::Toggle { label, key, name, on_when, default } => {
                     let lr = if hint.is_some() { RECT { right: inner.right - p(58), ..inner } } else { switch_text(inner) };
                     row_label(ink, label, hint, r, lr, t.fg, t.dim, &p);
@@ -146,6 +172,18 @@ pub(super) unsafe fn paint_rows(mem: HDC, a: &App, t: Theme, view: RECT, scroll:
                     }
                 }
                 Row::Item(label, value, cmd) => paint_item(mem, ink, a, &t, r, inner, hint, label, value, cmd, &p),
+                Row::Preview(k) => {
+                    // like the displays below: whole in every slot, clipped to it
+                    let top = r.top - p(ROW_H * *k as i32);
+                    let (h, mid) = (p(ROW_H * 4 - 20), (r.left + r.right) / 2);
+                    let (sw, sh) = backdrop::screen_size();
+                    let w = (h * sw / sh.max(1)).min(r.right - r.left - p(32));
+                    let sv = SaveDC(mem);
+                    IntersectClipRect(mem, r.left, r.top, r.right, r.bottom);
+                    let (path, mtime) = backdrop::still();
+                    preview_picture(mem, RECT { left: mid - w / 2, top: top + p(10), right: mid - w / 2 + w, bottom: top + p(10) + h }, rd(12), (path.as_deref(), mtime));
+                    RestoreDC(mem, sv);
+                }
                 Row::Arrange(k) => {
                     // the whole picture is drawn in every slot, clipped to it: scrolling shows the right part of it
                     let top = r.top - p(ROW_H * *k as i32);

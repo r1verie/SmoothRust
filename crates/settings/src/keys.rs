@@ -13,8 +13,9 @@ fn acts(row: &Row) -> bool {
     match row {
         Row::Hint(inner, _) => acts(inner),
         Row::Cycle(_, _, op) => !matches!(op, Op::Nop),
-        Row::Toggle { .. } | Row::Slider(..) | Row::Item(..) | Row::Adapter(..) | Row::Switch(..) | Row::Wifi(..) => true,
-        Row::Info(..) | Row::Arrange(_) | Row::Header(_) => false,
+        Row::Toggle { .. } | Row::Slider(..) | Row::Item(..) | Row::Adapter(..) | Row::Switch(..) | Row::Wifi(..) | Row::Menu(_) | Row::Optional(..) => true,
+        Row::Detail(d) => matches!(d, menu::Detail::File { .. }),
+        Row::Info(..) | Row::Arrange(_) | Row::Header(_) | Row::State(..) | Row::Preview(_) => false,
     }
 }
 
@@ -22,6 +23,8 @@ fn acts(row: &Row) -> bool {
 fn stops(a: &App, cw: i32) -> Vec<usize> {
     if a.home {
         (0..overview::parts(cw, a.dpi, 0).len()).collect()
+    } else if a.page == SECURITY_PAGE && security::is_home() {
+        (0..security::card_count()).collect()
     } else {
         a.pages.get(a.page).map_or(vec![], |p| p.rows.iter().enumerate().filter(|(_, r)| acts(r)).map(|(i, _)| i).collect())
     }
@@ -42,6 +45,8 @@ fn place(a: &App, cw: i32, i: usize, scroll: i32) -> Option<RECT> {
     let p = |v: i32| v * a.dpi / 96;
     if a.home {
         overview::parts(cw, a.dpi, scroll).get(i).map(|x| x.1)
+    } else if a.page == SECURITY_PAGE && security::is_home() {
+        Some(security::card_rect(i, cw, a.dpi, scroll))
     } else {
         let (left, right) = col(cw, a.dpi);
         let rows = &a.pages.get(a.page)?.rows;
