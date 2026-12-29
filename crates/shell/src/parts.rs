@@ -97,7 +97,7 @@ pub fn be(part: &'static str) {
         PHOTOS => photoview::run(own(PHOTOS_NAME), std::env::args_os().nth(2), photoview::How { reveal: show }),
         _ => {
             let args: Vec<String> = std::env::args().skip(2).collect();
-            wiztree::run(own(DISK_NAME), &args, wiztree::How { reveal: show, copy: |h, t| drop(clipboard::write(h, &clipboard::Clip::Text(t.into()))) });
+            wiztree::run(own(DISK_NAME), &args, wiztree::How { reveal: show, copy: |h, t| _ = clipboard::write(h, &clipboard::Clip::Text(t.into())) });
         }
     }
 }

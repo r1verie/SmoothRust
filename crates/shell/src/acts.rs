@@ -273,6 +273,12 @@ impl App {
             }
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(f) => self.submit(f),
+            Act::Inside(what) => {
+                self.st.drafts.insert(Field::Search, TextBox::new(&format!("{} {what}", winrust_common::content::PREFIX)));
+                self.set_field(Some(Field::Search));
+                self.dirty |= topic::EDIT;
+                self.edited(Field::Search);
+            }
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
                     self.act(h.act, at);

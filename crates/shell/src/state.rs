@@ -201,6 +201,8 @@ pub enum Act {
     Submit(Field),
     Slide(Slide),
     Result(usize),
+    /// Look for this inside files.
+    Inside(String),
     Session(Session),
     Wifi(bool),
     RefreshWifi,

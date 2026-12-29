@@ -41,7 +41,7 @@ fn slot(t: &[u8], len: usize) -> (usize, u8) {
 }
 
 /// What earlier searches learned about each file, so a file that cannot hold the phrase is not opened again.
-/// %LOCALAPPDATA%\rs-search\content.bin, written only after a search: nothing runs in the background.
+/// `inside.bin`, written only after a search: nothing runs in the background.
 #[derive(Default)]
 pub(super) struct Cache {
     pub(super) files: HashMap<String, (Stamp, Vec<u8>)>,
@@ -109,8 +109,8 @@ impl Cache {
         c
     }
 
-    fn file() -> Option<PathBuf> {
-        Some(PathBuf::from(crate::home::local()?).join(r"rs-search\content.bin"))
+    pub(super) fn file() -> Option<PathBuf> {
+        Some(super::DIR.get()?.join("inside.bin"))
     }
 
     pub(super) fn load() -> Cache {

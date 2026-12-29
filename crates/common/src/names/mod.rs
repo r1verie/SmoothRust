@@ -131,6 +131,15 @@ pub fn find(query: &str, home: &str, max: usize, rank: impl Fn(&str) -> Option<u
     Some(find::newest(hits, max))
 }
 
+/// Every file below `folder` (`C:\dir`, or `C:`) that ends in one of `exts`, or None while the names of its drive are not known.
+pub fn below(folder: &str, exts: &[&str]) -> Option<Vec<String>> {
+    let letter = folder.chars().next()?.to_ascii_uppercase();
+    let v = VOLUMES.read().unwrap_or_else(|e| e.into_inner()).iter().find(|v| v.letter == letter && folder.get(1..2) == Some(":"))?.clone();
+    let names = v.names.read().unwrap_or_else(|e| e.into_inner());
+    // An empty one is a drive that could not be read.
+    find::below(names.as_ref().filter(|i| i.len() > 0)?, letter, &folder[2..], exts)
+}
+
 fn keep(v: &Volume, file: &Path, stop: &Stop, turn: &Mutex<()>) {
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
     let publish = |i: Index| *v.names.write().unwrap_or_else(|e| e.into_inner()) = Some(i);

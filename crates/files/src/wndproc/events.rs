@@ -122,7 +122,7 @@ pub(super) unsafe fn on_go(h: HWND, wp: WPARAM) -> LRESULT {
         let n = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32) as usize;
         let text = String::from_utf16_lossy(&buf[..n]);
         let text = text.trim().trim_matches('"');
-        let query = if ui::asking() { Some(text.trim_start_matches('?')) } else { text.strip_prefix('?') };
+        let query = if ui::asking() { Some(text.trim_start_matches('?')) } else if winrust_common::content::asked(text).is_some() { Some(text) } else { text.strip_prefix('?') };
         if let Some(q) = query {
             if !q.trim().is_empty() { search(h, q.trim()); SetFocus(list); return 0; } // keep the query in the bar
         } else if is_this_pc_address(text) || text.eq_ignore_ascii_case(pc_label()) {

@@ -77,6 +77,46 @@ impl<'a> Places<'a> {
     }
 }
 
+/// Files below a folder, given without its drive. None: there is no such folder.
+pub(super) fn below(index: &Index, letter: char, folder: &str, exts: &[&str]) -> Option<Vec<String>> {
+    const OUT: u8 = 1;
+    const IN: u8 = 2;
+    let folder: Vec<String> = folder.split('\\').filter(|p| !p.is_empty()).map(str::to_lowercase).collect();
+    let top = match folder.last() {
+        None => 0,
+        Some(last) => {
+            let places = Places { index, home: folder.clone(), seen: vec![] };
+            index.par_filter_map(|at, _, name| (same_name(name, last) && places.is_home(at)).then_some(at)).first().copied()?
+        }
+    };
+    let seen: Vec<AtomicU8> = (0..index.slots()).map(|_| AtomicU8::new(UNKNOWN)).collect();
+    let inside = |mut at: u32| {
+        let mut path = vec![];
+        let place = loop {
+            if at == top {
+                break IN;
+            }
+            let known = seen.get(at as usize).map_or(OUT, |s| s.load(Relaxed));
+            if known != UNKNOWN {
+                break known;
+            }
+            let Some((parent, _)) = index.get(at) else { break OUT };
+            path.push(at);
+            at = parent;
+            if path.len() > 256 {
+                break OUT; // a circle in a broken index
+            }
+        };
+        for at in path {
+            if let Some(s) = seen.get(at as usize) {
+                s.store(place, Relaxed);
+            }
+        }
+        place == IN
+    };
+    Some(index.par_filter_map(|at, parent, name| (crate::content::list::ends_in(name, exts) && inside(parent)).then(|| full_path(index, letter, at))))
+}
+
 fn same_name(name: &str, lower: &str) -> bool {
     if name.is_ascii() { name.eq_ignore_ascii_case(lower) } else { name.to_lowercase() == lower }
 }
@@ -202,6 +242,23 @@ mod tests {
         let want = [(1, r"Users\Me\Documents\Windows\note.txt"), (1, r"Users\Me\Documents\note.txt"), (2, r"Games\Me\note.txt"), (2, r"Games\note.txt"), (2, r"Users\Other\note.txt"), (2, "note.txt"), (3, r"Users\Me\AppData\note.txt"), (3, r"Windows\note.txt")];
         assert_eq!(got, want.map(|w| (w.0, w.1.to_string())));
         assert!(best(&i, 'D', &["note".into()], r"C:\Users\me", &|_| Some(0)).iter().all(|h| h.0.1 != HOME));
+    }
+
+    #[test]
+    fn files_below_a_folder_by_their_ending() {
+        let mut i = Index::default();
+        for (at, parent, name) in [(1, 0, "Users"), (2, 1, "Me"), (3, 2, "Work"), (4, 0, "Me"), (5, 3, "a.TXT"), (6, 3, "b.exe"), (7, 4, "c.txt"), (8, 2, "d.md"), (9, 0, "e.txt"), (10, 3, "txt")] {
+            i.insert(at, parent, name);
+        }
+        let of = |folder: &str| below(&i, 'C', folder, &["txt", "md"]).map(|mut v| {
+            v.sort();
+            v
+        });
+        assert_eq!(of(r"\users\me").unwrap(), [r"C:\Users\Me\Work\a.TXT", r"C:\Users\Me\d.md"]);
+        assert_eq!(of("").unwrap().len(), 4);
+        assert_eq!(of(r"\Users\Gone"), None);
+        // the folder of the same name somewhere else is another one
+        assert_eq!(of(r"\Me").unwrap(), [r"C:\Me\c.txt"]);
     }
 
     #[test]

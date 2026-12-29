@@ -1,17 +1,18 @@
-//! Search inside files without an index: `text:<phrase> [*.ext ...] [C:\folder]`. The rust-search service names the
-//! candidate files from its MFT index; this process reads them itself, with the user's own rights (the service runs as
-//! SYSTEM and must never read a file on a user's behalf).
+//! Search inside files without an index: `text:<phrase> [*.ext ...] [C:\folder]`. The
+//! candidate files come from the names we keep or from a walk of the folder (`list`), and are read with the user's own rights.
 mod cache;
+pub(crate) mod list;
 mod stamp;
 
 use crate::{
     extract,
-    search::{self, Exclude, parse_excludes},
+    search::{self, parse_excludes},
 };
 use cache::{Cache, bloom};
 use stamp::Stamp;
+use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 use std::sync::{
-    LazyLock, Mutex,
+    LazyLock, Mutex, OnceLock,
     atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
@@ -32,9 +33,14 @@ pub struct Query {
     pub folder: Option<String>,
 }
 
+/// What comes after the prefix, in capitals or not. None: this is not a search inside files.
+pub fn asked(q: &str) -> Option<&str> {
+    q.trim_start().split_at_checked(PREFIX.len()).filter(|(p, _)| p.eq_ignore_ascii_case(PREFIX)).map(|(_, rest)| rest.trim())
+}
+
 /// None: not a content search, or no phrase yet. A folder (`C:\...`) takes the rest of the line, so it may hold spaces.
 pub fn parse(q: &str) -> Option<Query> {
-    let mut rest = q.trim().strip_prefix(PREFIX)?.trim();
+    let mut rest = asked(q)?;
     let mut folder = None;
     if let Some(i) = rest.match_indices(":\\").map(|(i, _)| i).find_map(|i| {
         let start = i.checked_sub(1)?;
@@ -51,6 +57,18 @@ pub fn parse(q: &str) -> Option<Query> {
     (!rest.is_empty()).then(|| Query { phrase: rest.to_lowercase(), exts: if exts.is_empty() { EXTS.into() } else { exts.join(",") }, folder })
 }
 
+/// Where what was learned is kept, said once at the start.
+static DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+pub fn keep_in(dir: std::path::PathBuf) {
+    let _ = DIR.set(dir);
+}
+/// Remove it: searching files was switched off.
+pub fn forget() {
+    if let Some(f) = Cache::file() {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
 /// One copy for the process: loaded by the first search, written by one thread at a time, dropped by `release`.
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
@@ -63,7 +81,7 @@ pub fn release() {
     });
 }
 
-/// Up to 100 files holding the phrase, recently changed files first (the list only grows while it runs). None: there is no service to list files (or it is too old).
+/// Up to 100 files holding the phrase, recently changed files first (the list only grows while it runs). None: there is no folder to look in.
 /// `alive` turning false (the user typed on) stops the reading; `found` gets the hits so far after each new one.
 pub fn search(query: &Query, alive: impl Fn() -> bool + Sync, found: impl Fn(&[String]) + Sync) -> Option<Vec<String>> {
     let folder = query.folder.clone().or_else(|| std::env::var("USERPROFILE").ok())?;
@@ -71,17 +89,16 @@ pub fn search(query: &Query, alive: impl Fn() -> bool + Sync, found: impl Fn(&[S
     let mut rules = search::excludes();
     // the profile's AppData is caches; a folder the user names is searched as asked
     rules.extend(parse_excludes(if query.folder.is_some() { ".git\nnode_modules" } else { ".git\nnode_modules\nAppData" }));
-    let mine: Vec<&Exclude> = rules.iter().filter(|r| r.drive.is_none_or(|d| d == drive)).collect();
-    if mine.iter().any(|r| r.hides_drive(drive)) {
+    if folder.trim_end_matches('\\').len() == 2 {
+        // a whole drive: nobody looks for what Windows and programs say
+        rules.extend(parse_excludes(&["Windows", "ProgramData", "Program Files", "Program Files (x86)", "$Recycle.Bin", "System Volume Information"].map(|d| format!("{drive}:\\{d}")).join("\n")));
+        rules.extend(parse_excludes("AppData"));
+    }
+    if rules.iter().any(|r| r.hides_drive(drive)) {
         return Some(vec![]);
     }
-    let head = format!("{LIST}{folder}{LIST}{}", query.exts);
-    let reply = search::ask(drive, &search::request(&head, &mine))?.ok()?;
-    let mut lines = reply.lines();
-    if lines.next() != Some("\u{2}ok") {
-        return None;
-    }
-    let files: Vec<&str> = lines.filter(|p| !search::hidden(&rules, p)).collect();
+    let files = list::files(folder.trim_end_matches('\\'), &query.exts, &rules, &alive);
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
     let files = newest_first(&files, &alive);
     if !alive() {
         return Some(vec![]); // typed past: do not load the cache for nothing
@@ -131,7 +148,10 @@ fn each_thread(f: impl Fn() + Sync) {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() * 2).min(32);
     std::thread::scope(|s| {
         for _ in 0..threads {
-            s.spawn(&f);
+            s.spawn(|| {
+                unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) }; // the interface comes first
+                f();
+            });
         }
     });
 }
@@ -221,6 +241,8 @@ mod tests {
         let q = parse(r"text:Hello World *.RS *.md C:\My Projects\").unwrap();
         assert_eq!(q, Query { phrase: "hello world".into(), exts: "md,rs".into(), folder: Some(r"C:\My Projects".into()) });
         assert_eq!(parse("text: todo").unwrap().exts, EXTS);
+        assert_eq!(parse("Text: Todo").unwrap().phrase, "todo");
+        assert_eq!((asked(" text: "), asked("text"), asked("textы:")), (Some(""), None, None));
         assert_eq!(parse("text:"), None);
         assert_eq!(parse("text: *.rs"), None);
         assert_eq!(parse("notes"), None);

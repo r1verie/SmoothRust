@@ -116,6 +116,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.results = (1..=40).map(|n| crate::search::file_hit(&os::files::Hit { name: format!("Report {n}.pdf"), path: format!(r"C:\Users\Me\Documents\Report {n}.pdf"), folder: false })).collect();
             if name == "find-many" { What::Find } else { What::Start }
         }
+        "find-inside" | "search-inside" => {
+            st.drafts.insert(Field::Search, TextBox::new("text: meadow"));
+            st.field = Some(Field::Search);
+            st.results = ["Letter to the landlord.docx", "Garden plan.pdf", "notes.md"].iter().map(|n| crate::search::file_hit(&os::files::Hit { name: n.to_string(), path: format!(r"C:\Users\Me\Documents\{n}"), folder: false })).collect();
+            st.results.extend(crate::search::results(st, "text: meadow"));
+            if name == "find-inside" { What::Find } else { What::Start }
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

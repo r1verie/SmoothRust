@@ -1233,6 +1233,14 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
             }
+            Msg::Inside(q, v, done) => {
+                if st.draft(Field::Search).trim() == q {
+                    let wait = if done { vec![] } else { crate::search::results(st, &q) };
+                    st.results = v.iter().map(crate::search::file_hit).chain(wait).collect();
+                    st.selected = st.selected.min(st.results.len().saturating_sub(1));
+                    self.dirty |= topic::SEARCH;
+                }
+            }
             Msg::Weather(w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
@@ -1797,6 +1805,9 @@ impl App {
     }
     /// The names of all files, if the search should know them. Without that they are not left lying about either.
     fn names(&mut self) {
+        if !self.st.cfg.search.files && !self.run.trial && !self.run.hands_off {
+            winrust_common::content::forget();
+        }
         let on = self.st.cfg.search.files && self.st.cfg.search.everywhere && !self.run.trial && !self.run.hands_off;
         if on != self.names.is_some() {
             self.names = on.then(|| winrust_common::names::Names::start(&os::stats::fixed(), &util::data_dir())).flatten();
@@ -1959,6 +1970,7 @@ impl App {
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
+        jobs::end_files();
         self.st.mixer = false;
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
@@ -2050,6 +2062,7 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        jobs::end_files();
         if p.what == What::Switcher {
             self.clear_switch();
         }

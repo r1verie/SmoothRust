@@ -45,7 +45,7 @@ const FILTER_TIME: Duration = Duration::from_secs(20);
 /// time is tried again by the next search.
 fn apart(path: &str) -> Option<String> {
     let mut c = Command::new(std::env::current_exe().ok()?);
-    c.args([FILTER_ARG, path]).creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    c.args([FILTER_ARG, path]).creation_flags(0x0800_0000 | 0x4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
     run(c, FILTER_TIME)
 }
 

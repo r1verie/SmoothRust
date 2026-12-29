@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use winrust_common::names;
+use winrust_common::{content, names};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -64,6 +64,8 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
+    /// Files that say what was asked for, all that were found so far, and whether that is all.
+    Inside(String, Vec<os::files::Hit>, bool),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -323,6 +325,31 @@ pub fn wallpapers(link: &Link) {
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
+/// Whether anything was looked for inside files since the search was opened.
+static LOOKED: AtomicBool = AtomicBool::new(false);
+fn hit(path: &str, folder: bool) -> os::files::Hit {
+    os::files::Hit { name: path.rsplit('\\').next().unwrap_or_default().into(), path: path.into(), folder }
+}
+/// What was asked for is not wanted any more.
+pub fn stop_files() {
+    QUERY.fetch_add(1, SeqCst);
+}
+/// The search is closed: what it keeps in memory for the next letter can go.
+pub fn end_files() {
+    stop_files();
+    if LOOKED.swap(false, SeqCst) {
+        content::release();
+    }
+}
+/// The files that say it, the ones changed last first.
+fn inside(link: &Link, query: String, asked: &content::Query, current: &(dyn Fn() -> bool + Sync)) {
+    LOOKED.store(true, SeqCst);
+    let hits = |v: &[String]| v.iter().map(|p| hit(p, false)).collect();
+    let found = content::search(asked, current, |v| link.send(Msg::Inside(query.clone(), hits(v), false))).unwrap_or_default();
+    if current() {
+        link.send(Msg::Inside(query, hits(&found), true));
+    }
+}
 pub fn files(link: &Link, query: String) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
@@ -330,6 +357,9 @@ pub fn files(link: &Link, query: String) {
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
+        if let Some(asked) = content::parse(&query) {
+            return inside(&link, query, &asked, &current);
+        }
         if let Some(path) = os::files::typed_path(&query) {
             let hits = os::files::at(&path, MAX);
             if current() {
@@ -341,8 +371,7 @@ pub fn files(link: &Link, query: String) {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         if let Some(found) = names::find(&query, &os::files::home().unwrap_or_default(), crate::views::start::MANY, |n| os::files::answers(n, &words)) {
             if current() {
-                let hit = |f: names::Found| os::files::Hit { name: f.path.rsplit('\\').next().unwrap_or_default().into(), path: f.path, folder: f.folder };
-                link.send(Msg::Files(query, found.into_iter().map(hit).collect()));
+                link.send(Msg::Files(query, found.iter().map(|f| hit(&f.path, f.folder)).collect()));
             }
             return;
         }

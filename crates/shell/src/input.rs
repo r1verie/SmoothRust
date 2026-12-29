@@ -814,7 +814,9 @@ impl App {
         match f {
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
-                self.later(Tick::Files, 40);
+                crate::jobs::stop_files();
+                // Reading files is more work than looking up names, so it waits for the end of the word.
+                self.later(Tick::Files, if crate::search::inside(&self.st, self.st.draft(f)) { 350 } else { 40 });
                 self.dirty |= topic::SEARCH;
                 self.reveal = true;
             }

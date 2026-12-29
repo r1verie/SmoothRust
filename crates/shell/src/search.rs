@@ -1,7 +1,8 @@
 //! What typing in Start finds.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{own, tr};
+use winrust_common::content;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
 
@@ -94,11 +95,27 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+/// Whether files that say it are asked for, not files that are called so.
+pub fn inside(st: &State, query: &str) -> bool {
+    st.cfg.search.files && content::asked(query).is_some()
+}
+/// What stands there until the first one is found.
+fn waiting(query: &str) -> Hit {
+    let (title, sub) = match content::parse(query) {
+        None => ("Type what the file says", r"You can add a type or a folder: invoice *.pdf D:\Work".to_string()),
+        Some(q) => ("Looking inside files…", q.folder.unwrap_or_else(|| own("In your own folders").into())),
+    };
+    hit(own(title), &sub, IconRef::Glyph(g::SEARCH), own("Search"), Act::None, 0)
+}
+
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
     if q.is_empty() {
         return vec![];
+    }
+    if inside(st, q) {
+        return vec![waiting(q)];
     }
     let mut v = vec![];
     if let Some(p) = smooth_platform::files::typed_path(q) {
@@ -166,6 +183,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     }
     let e = st.cfg.search.engine;
     v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
+    if st.cfg.search.files && q.chars().count() >= 3 {
+        v.push(hit(own("Search inside files"), q, IconRef::Glyph(g::FILE), own("Search"), Act::Inside(q.into()), 39));
+    }
     sort(&mut v);
     v
 }
@@ -176,6 +196,9 @@ pub fn sort(v: &mut [Hit]) {
 }
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
+    if inside(st, query) {
+        return previous.to_vec();
+    }
     let mut v = results(st, query);
     if !v.is_empty() {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
@@ -207,6 +230,23 @@ mod tests {
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn files_can_be_looked_into() {
+        let mut st = state();
+        let last = |st: &State, q: &str| results(st, q).last().map(|h| h.act.clone());
+        assert!(matches!(last(&st, "invoice"), Some(Act::Inside(q)) if q == "invoice"));
+        assert!(!matches!(last(&st, "in"), Some(Act::Inside(_))));
+        // Then the answers are files alone, and there is something to read until they come.
+        let titles = |st: &State, q: &str| results(st, q).iter().map(|h| h.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&st, "text:"), ["Type what the file says"]);
+        assert_eq!(titles(&st, "Text: notepad"), ["Looking inside files…"]);
+        assert_eq!(results(&st, r"text: a D:\Work")[0].sub, r"D:\Work");
+        let none: Vec<Hit> = vec![];
+        assert!(refresh(&st, "text: notepad", &none).is_empty(), "nothing found stays so");
+        st.cfg.search.files = false;
+        assert!(titles(&st, "text: notepad").len() > 1 || titles(&st, "text: notepad") != ["Looking inside files…"]);
+        assert!(!matches!(last(&st, "invoice"), Some(Act::Inside(_))));
     }
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {

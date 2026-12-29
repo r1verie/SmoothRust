@@ -335,6 +335,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             if cfg.search.files {
                 l.toggle(own("Know every file"), own("Finds files on all drives. Takes about 70 MB of memory"), cfg.search.everywhere, |c| c.search.everywhere ^= true);
+                l.note(own("Type “text:” and a few words to find files that say them, also in the file manager."));
             }
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);

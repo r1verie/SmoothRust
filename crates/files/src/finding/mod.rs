@@ -3,6 +3,7 @@
 
 mod gone;
 mod indexed;
+mod inside;
 mod lan;
 mod local;
 mod net;
@@ -177,6 +178,7 @@ pub(super) fn search(h: HWND, q: &str) {
     let request = wm::NETWORK_NAV.bump();
     let dir = cur_dir();
     let scope = effective_scope(ui::search_scope(), &dir);
+    if let Some(asked) = winrust_common::content::parse(q) { return inside::start(h, q, asked, scope, &dir); }
     let folder_where = || t!(" в этой папке", " in this folder", ja: "（このフォルダー内）", pt: " nesta pasta", zh: "（仅此文件夹）", es: " en esta carpeta", de: " in diesem Ordner", fr: " dans ce dossier", tr: "  bu klasörde", tw: "（僅此資料夾）", ko: " (이 폴더)", uk: " у цій теці", ar: " في هذا المجلد", pl: " w tym folderze").to_string();
     // the drives whose index is asked, and the folder walked when they have none
     let (drives, root, where_, walked) = match (scope, drive_of(&dir)) {
