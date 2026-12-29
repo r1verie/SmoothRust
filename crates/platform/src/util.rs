@@ -423,3 +423,26 @@ mod tests {
         assert!(name.len() >= 2 && name.is_ascii(), "{name}");
     }
 }
+
+/// How long this process has been there, in milliseconds.
+pub fn alive_for() -> u64 {
+    use windows::Win32::System::{SystemInformation::GetSystemTimeAsFileTime, Threading::{GetCurrentProcess, GetProcessTimes}};
+    let [mut from, mut a, mut b, mut c] = [FILETIME::default(); 4];
+    let t = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+    unsafe {
+        let _ = GetProcessTimes(GetCurrentProcess(), &mut from, &mut a, &mut b, &mut c);
+        t(GetSystemTimeAsFileTime()).saturating_sub(t(from)) / 10_000
+    }
+}
+static MARKS: std::sync::Mutex<Vec<(u64, &str)>> = std::sync::Mutex::new(vec![]);
+/// A step of the start is done.
+pub fn mark(what: &'static str) {
+    let mut all = MARKS.lock().unwrap();
+    if all.len() < 40 {
+        all.push((alive_for(), what));
+    }
+}
+/// The steps so far, for start.txt: where the time goes at sign-in cannot be tried out any other way.
+pub fn marks() -> String {
+    MARKS.lock().unwrap().iter().map(|(ms, what)| format!("{ms:6} {what}\n")).collect()
+}

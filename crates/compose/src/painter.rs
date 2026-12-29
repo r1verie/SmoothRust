@@ -39,6 +39,9 @@ type Key = (u32, u16, Align, bool, bool);
 /// Fonts; the same for every device.
 pub struct Shared {
     dwrite: IDWriteFactory,
+    /// Asked for once. Otherwise every new page asks which screens there are, and that waits for as long as Explorer
+    /// moves the edges of the desktop: up to three seconds.
+    smoothing: Option<IDWriteRenderingParams>,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
@@ -64,6 +67,7 @@ impl Shared {
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
             Ok(Self {
+                smoothing: dwrite.CreateRenderingParams().ok(),
                 dwrite,
                 tabular,
                 widths: Default::default(),
@@ -246,6 +250,7 @@ impl<'a> Painter<'a> {
     pub(crate) fn new(dc: &'a ID2D1DeviceContext, gfx: &'a Gfx, base: Matrix3x2, scale: f32, size: (f32, f32)) -> Self {
         unsafe {
             dc.SetTransform(&base);
+            dc.SetTextRenderingParams(gfx.shared.smoothing.as_ref());
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
         Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![] }

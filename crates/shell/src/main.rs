@@ -111,6 +111,7 @@ fn main() {
 }
 
 fn run(trial: bool) {
+    util::mark("main");
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
@@ -124,11 +125,16 @@ fn run(trial: bool) {
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
     if !trial {
-        // A copy that did not end properly may have left the taskbar hidden.
-        taskbar::give_back(PATIENCE);
         install::renamed();
-        std::thread::spawn(install::renamed_autostart);
         guard::start();
+        if smooth_core::config::Config::load(&util::data_dir().join("config.toml")).general.replace_taskbar {
+            taskbar::hide_early();
+        } else {
+            // A copy that did not end properly may have left it hidden.
+            taskbar::give_back(PATIENCE);
+        }
+        util::mark("taskbar of Windows");
+        std::thread::spawn(install::renamed_autostart);
     }
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {

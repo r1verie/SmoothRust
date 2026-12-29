@@ -734,10 +734,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 
 /// Start collecting icons. Programs are asked to send theirs again.
 pub fn start(post: Post<Event>) {
-    if WINDOW.load(Relaxed) != 0 {
+    let round = ROUND.load(Relaxed) + 1;
+    if round % 2 == 0 {
         return;
     }
+    ROUND.store(round, Relaxed);
     crate::util::thread("tray", move || unsafe {
+        if !crate::taskbar::after_explorer(std::time::Duration::from_secs(45), || ROUND.load(Relaxed) == round) {
+            return;
+        }
+        // Its taskbar is better hidden before there is one of ours in between, but not at any price.
+        crate::util::mark("Explorer is there");
+        crate::taskbar::cover_again();
+        crate::taskbar::finish(std::time::Duration::from_millis(300));
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
@@ -756,6 +765,9 @@ pub fn start(post: Post<Event>) {
         });
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
+        if ROUND.load(Relaxed) != round {
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
         TURN.store(0, Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
@@ -767,7 +779,12 @@ pub fn start(post: Post<Event>) {
         let _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(hi.into()));
     });
 }
+/// Odd from start to stop, also while Explorer is being waited for.
+static ROUND: AtomicU32 = AtomicU32::new(0);
 pub fn stop() {
+    if ROUND.load(Relaxed) % 2 == 1 {
+        ROUND.fetch_add(1, Relaxed);
+    }
     let h = WINDOW.load(Relaxed);
     if h != 0 {
         unsafe {

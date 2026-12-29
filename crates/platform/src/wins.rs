@@ -51,7 +51,7 @@ pub struct Lister {
 pub fn class_of(id: isize) -> String {
     class(hwnd(id))
 }
-fn class(h: HWND) -> String {
+pub(crate) fn class(h: HWND) -> String {
     let mut b = [0u16; 128];
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])

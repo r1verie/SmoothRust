@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -129,18 +130,89 @@ static RETURNED: AtomicBool = AtomicBool::new(false);
 pub fn hidden() -> bool {
     note().exists()
 }
-pub fn hide() {
-    ask(|| {
-        let state = (!hidden()).then(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
-        if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
-            return;
+/// The note does not say what Explorer has answered yet, but what Windows does unless told otherwise.
+static GUESSED: AtomicBool = AtomicBool::new(false);
+
+fn write(state: u32) -> bool {
+    smooth_core::store::write_atomic(&note(), state.to_string().as_bytes()).is_ok()
+}
+/// The note comes first. Explorer may be busy, or not even there: nothing here waits for it.
+fn claim() -> bool {
+    if !hidden() {
+        if !write(ABS_ALWAYSONTOP) {
+            return false;
         }
-        RETURNED.store(false, SeqCst);
-        // Out of sight first: that needs no answer.
-        cover();
-        set_state(ABS_AUTOHIDE);
-        cover();
+        GUESSED.store(true, SeqCst);
+    }
+    RETURNED.store(false, SeqCst);
+    cover();
+    true
+}
+/// Our bar can be seen. Explorer may take three seconds for what we ask, and until then nobody is told which screens
+/// there are, not even whoever draws a text. So it is not asked before this.
+static DRAWN: AtomicBool = AtomicBool::new(false);
+pub fn drawn() {
+    DRAWN.store(true, SeqCst);
+}
+pub fn is_drawn() -> bool {
+    DRAWN.load(SeqCst)
+}
+
+pub fn hide() {
+    claim();
+    if !DRAWN.load(SeqCst) {
+        return;
+    }
+    ask(|| {
+        // What was asked before this may have given it back.
+        if claim() {
+            tuck();
+        }
     });
+}
+/// Now with Explorer, which has to answer.
+fn tuck() {
+    if RETURNED.load(SeqCst) || !hidden() || !DRAWN.load(SeqCst) || explorer_bars().is_empty() {
+        return;
+    }
+    if GUESSED.swap(false, SeqCst) {
+        write(unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
+    }
+    set_state(ABS_AUTOHIDE);
+    cover();
+    crate::util::mark("Explorer has answered");
+}
+/// At sign-in we are there before Explorer. Its taskbar goes the moment it appears, not when all of the bar is ready.
+pub fn hide_early() {
+    const AWAKE: u32 = 60_000;
+    unsafe extern "system" fn hook(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+        if obj == OBJID_WINDOW.0 && child == 0 && matches!(crate::wins::class(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            cover();
+            crate::util::mark("Windows showed its taskbar");
+        }
+    }
+    hide();
+    crate::util::thread("first look", || unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        let hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        // It may have come in between.
+        cover();
+        SetTimer(None, 0, AWAKE, None);
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).as_bool() && m.message != WM_TIMER {
+            DispatchMessageW(&m);
+        }
+        let _ = UnhookWinEvent(hook);
+    });
+}
+/// Wait until our bar is drawn, and Explorer is the desktop and has a taskbar. If another taskbar is there first it does not become the desktop,
+/// and then neither the settings of Windows nor its keys work. `false`: not wanted any more.
+pub fn after_explorer(time: Duration, wanted: impl Fn() -> bool) -> bool {
+    let since = Instant::now();
+    while wanted() && since.elapsed() < time && (!DRAWN.load(SeqCst) || unsafe { GetShellWindow() }.is_invalid() || explorer_bars().is_empty()) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    wanted()
 }
 /// Hide what Explorer has shown again.
 pub fn cover() {
@@ -159,12 +231,7 @@ pub fn cover() {
 /// After Explorer restarted: its new taskbar knows nothing of the old one.
 pub fn cover_again() {
     cover();
-    ask(|| {
-        if !RETURNED.load(SeqCst) && hidden() {
-            set_state(ABS_AUTOHIDE);
-            cover();
-        }
-    });
+    ask(tuck);
 }
 /// Put everything back, without waiting for Explorer longer than that. The guard does what is not done by then.
 pub fn give_back(time: Duration) {
@@ -310,6 +377,15 @@ mod tests {
             }
             DestroyWindow(h).unwrap();
         }
+    }
+
+    #[test]
+    fn waiting_for_explorer_ends() {
+        let since = Instant::now();
+        assert!(!after_explorer(Duration::from_secs(9), || false));
+        // there or not: no longer than that
+        assert!(after_explorer(Duration::from_millis(200), || true));
+        assert!(since.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

@@ -45,6 +45,8 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// The bar has been on screen for a moment.
+    Drawn,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -281,11 +283,14 @@ impl App {
         let _ = std::fs::create_dir_all(util::data_dir());
         let cfg = Config::load(&file("config.toml"));
         let look = util::system_look();
+        util::mark("settings read");
         win::register()?;
         let host = win::host()?;
+        util::mark("host window");
         let (link, rx) = Link::new(host);
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
+        util::mark("graphics");
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
@@ -298,7 +303,11 @@ impl App {
             keys::HOST.store(host, Relaxed);
             crate::install::keys_run();
         }
-        st.autostart = crate::install::autostart();
+        // The settings look themselves. At sign-in Windows takes its time to answer.
+        if !st.cfg.general.welcomed {
+            st.autostart = crate::install::autostart();
+        }
+        util::mark("keys");
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -312,6 +321,7 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
+        util::mark("services");
         let mut a = App {
             gfx,
             st,
@@ -387,10 +397,13 @@ impl App {
         }
         a.look();
         a.windows();
+        util::mark("windows");
         a.build()?;
+        util::mark("bar built");
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
+        util::mark("taken over");
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -403,7 +416,7 @@ impl App {
         a.calm();
         a.names();
         // At sign-in the other programs are still starting. Later, whoever opened one on battery wants it.
-        if wins::signed_in_for().is_some_and(|s| s < 180) {
+        if wins::signed_in_for().is_none_or(|s| s < 180) {
             a.after(Tick::Charger, 45_000);
         } else {
             a.charger = a.st.battery.map(|b| b.plugged).filter(|p| !p);
@@ -421,6 +434,7 @@ impl App {
             }
             a.remember_version();
         }
+        util::mark("ready");
         Ok(a)
     }
 
@@ -449,8 +463,15 @@ impl App {
     }
 
     pub fn main_loop(&mut self) {
+        let mut first = true;
         while !self.quit {
             let next = self.settle();
+            if std::mem::take(&mut first) {
+                util::mark("first picture");
+                // It is on its way to the screen.
+                self.after(Tick::Drawn, 250);
+                let _ = std::fs::write(file("start.txt"), util::marks());
+            }
             // The compositor sends what was changed from inside `GetMessageW`. Waiting in any
             // other way, however similar, leaves its changes lying around until something else happens.
             unsafe {
@@ -684,6 +705,12 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
+            Tick::Drawn => {
+                taskbar::drawn();
+                if !self.off() {
+                    self.reserve();
+                }
+            }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -778,6 +805,7 @@ impl App {
                 let _ = self.to.rates.send(os::refresh::Cmd::Look);
             }
             Tick::Trim => {
+                let _ = std::fs::write(file("start.txt"), util::marks());
                 if self.shown.panel.is_none() {
                     self.thin_out();
                     for b in self.st.icons.borrow().values().flatten().chain(self.walls.values()).chain(&self.st.wallpaper) {
@@ -1525,8 +1553,6 @@ impl App {
         if on && g.replace_taskbar {
             taskbar::hide();
             self.after(Tick::Cover, 500);
-            // Better before there is a tray host of ours in between, but not at any price.
-            taskbar::finish(Duration::from_millis(300));
             tray::start(self.link.post(Msg::Tray));
         } else if on {
             tray::stop();
@@ -1541,6 +1567,9 @@ impl App {
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
+        if !taskbar::is_drawn() {
+            return;
+        }
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
@@ -2560,6 +2589,7 @@ pub fn start(run: Run) -> Result<()> {
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
+    util::mark("threads and dragging");
     App::new(run)?.main_loop();
     Ok(())
 }
