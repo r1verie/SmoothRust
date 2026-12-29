@@ -138,6 +138,8 @@ pub(crate) enum Cmd {
     Install(wu::Which),
     PickUpdate(String),
     PickAllUpdates, // every optional update
+    /// The Clean-up page: picks this item, looks again, cleans what is picked.
+    CleanPick(String), CleanLook, CleanRun,
     Wallpaper, LockWallpaper, LockFromDesktop,
     /// Opens a site with free wallpapers in the browser.
     WallpaperSite(&'static str),

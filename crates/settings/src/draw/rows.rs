@@ -68,7 +68,7 @@ pub(super) unsafe fn paint_rows(mem: HDC, a: &App, t: Theme, view: RECT, scroll:
                 }
                 Row::Detail(d) => paint_detail(ink, mem, a, &t, d, r, inner, &p),
                 Row::Optional(_, title, on) => {
-                    ink.body(14.5, title, RECT { right: inner.right - p(60), ..inner }, t.fg, DT_LEFT);
+                    row_label(ink, title, hint, r, RECT { right: inner.right - p(60), ..inner }, t.fg, t.dim, &p);
                     switch(i, inner, r, Some(*on));
                 }
                 Row::State(label, value, tone) => {

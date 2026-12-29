@@ -169,7 +169,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             // one page a tick: input and painting go on in between
             WM_TIMER if wp == FILL_TIMER => {
-                let next = APP.with_borrow(|a| (0..a.pages.len()).find(|&i| a.pages[i].rows.is_empty() && !matches!(i, APPS_PAGE | DEFAULT_APPS_PAGE) && !a.filled.contains(&i)));
+                let next = APP.with_borrow(|a| (0..a.pages.len()).find(|&i| a.pages[i].rows.is_empty() && !matches!(i, APPS_PAGE | DEFAULT_APPS_PAGE | CLEAN_PAGE) && !a.filled.contains(&i)));
                 match next {
                     Some(i) => {
                         APP.with_borrow_mut(|a| a.filled.push(i)); // one that stays empty is not asked again

@@ -103,6 +103,7 @@ pub(crate) unsafe fn goto(hwnd: HWND, i: usize) {
         fx::FX.with_borrow_mut(|f| f.enter());
         match i {
             WALL_PAGE => wall::lock::refresh(ping),
+            CLEAN_PAGE => clean::open(ping),
             APPS_PAGE => {
                 open_app_search(hwnd);
                 ext::read_programs(ping);

@@ -38,6 +38,12 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     bt::unpair(id, ping);
                 }
             }
+            Cmd::CleanRun => {
+                if once_more(label) {
+                    clean::start(ping);
+                    ping();
+                }
+            }
             // many drivers at once
             Cmd::Install(wu::Which::All) => {
                 if once_more(label) {
@@ -111,6 +117,11 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                         wu::install(which, ping);
                         ping();
                     }
+                    Cmd::CleanPick(id) => clean::pick(&id),
+                    Cmd::CleanLook => {
+                        clean::look(ping);
+                        ping();
+                    }
                     Cmd::PickUpdate(id) => wu::pick(&id),
                     Cmd::PickAllUpdates => wu::pick_all(),
                     Cmd::Wallpaper => backdrop::choose(hwnd),
@@ -131,7 +142,7 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                             say(t!("Не удалось открыть проводник", "Could not open File Explorer", ar: "تعذر فتح مستكشف الملفات", ja: "エクスプローラーを開けませんでした", pt: "Não foi possível abrir o Explorador de Arquivos", zh: "无法打开文件资源管理器", es: "No se pudo abrir el Explorador de archivos", de: "Datei-Explorer konnte nicht geöffnet werden", fr: "Impossible d’ouvrir l’Explorateur de fichiers", tr: "Dosya Gezgini açılamadı", tw: "無法開啟檔案總管", ko: "파일 탐색기를 열 수 없습니다", uk: "Не вдалося відкрити Провідник", pl: "Nie udało się otworzyć Eksploratora plików").into());
                         }
                     }
-                    Cmd::Uninstall(..) | Cmd::BtDevice(_) | Cmd::BtRemove(_) => {}
+                    Cmd::Uninstall(..) | Cmd::CleanRun | Cmd::BtDevice(_) | Cmd::BtRemove(_) => {}
                 }
             }
         }
