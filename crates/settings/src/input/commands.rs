@@ -117,6 +117,12 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                         wu::install(which, ping);
                         ping();
                     }
+                    Cmd::DebloatPick(id) => debloat::pick(id),
+                    Cmd::DebloatBack => debloat::pick_all_back(),
+                    Cmd::DebloatApply => {
+                        debloat::apply(ping);
+                        ping();
+                    }
                     Cmd::CleanPick(id) => clean::pick(&id),
                     Cmd::CleanLook => {
                         clean::look(ping);

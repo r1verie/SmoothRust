@@ -15,6 +15,7 @@ mod bright;
 mod bt;
 mod chrome;
 mod clean;
+mod debloat;
 mod com;
 mod default_apps;
 mod deskicon_rows;
@@ -108,6 +109,7 @@ pub fn run(args: &[String], icon: u16, show: fn(&str)) {
         Some("--set-dns") => std::process::exit(net::dns::run_cli(&args[1..])),
         Some("--set-ip") => std::process::exit(net::ip::run_cli(&args[1..])),
         Some("--protect") => std::process::exit(security::run_cli(&args[1..])),
+        Some("--debloat") => std::process::exit(debloat::run_cli(&args[1..])),
         Some("--clean") => std::process::exit(clean::run_cli(&args[1..])),
         Some("--wu-install") => std::process::exit(wu::run_cli(&args[1..])),
         _ => {}
@@ -272,7 +274,7 @@ mod tests {
         assert_eq!(pages().len(), PAGE_KEYS.len());
         assert_eq!(page_for("ms-settings:network-status"), 3);
         for (word, page) in [("ms-settings:defaultapps", DEFAULT_APPS_PAGE), ("ms-settings:appsfeatures", APPS_PAGE), ("ms-settings:windowsupdate", WU_PAGE), ("ms-settings:windowsdefender", SECURITY_PAGE),
-            ("ms-settings:personalization-background", WALL_PAGE), ("ms-settings:lockscreen", WALL_PAGE), ("wallpaper", WALL_PAGE), ("ms-settings:personalization-colors", PERSONAL_PAGE), ("ms-settings:themes", PERSONAL_PAGE), ("menu", MENU_PAGE), ("cleanup", CLEAN_PAGE)] {
+            ("ms-settings:personalization-background", WALL_PAGE), ("ms-settings:lockscreen", WALL_PAGE), ("wallpaper", WALL_PAGE), ("ms-settings:personalization-colors", PERSONAL_PAGE), ("ms-settings:themes", PERSONAL_PAGE), ("menu", MENU_PAGE), ("cleanup", CLEAN_PAGE), ("debloat", DEBLOAT_PAGE)] {
             assert_eq!(page_for(word), page, "{word}");
         }
     }

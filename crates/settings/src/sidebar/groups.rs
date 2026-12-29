@@ -28,7 +28,7 @@ impl Group {
 /// Which sidebar section a page belongs to, keeping `PAGE_KEYS` / `ICONS` indices intact.
 pub(super) fn page_group(page: usize) -> Option<Group> {
     match page {
-        0..=CLEAN_PAGE => Some(Group::System),
+        0..=DEBLOAT_PAGE => Some(Group::System),
         APPS_PAGE..=SECURITY_PAGE => Some(Group::Apps),
         PERSONAL_PAGE..=MENU_PAGE => Some(Group::Looks),
         ABOUT_PAGE => Some(Group::About),

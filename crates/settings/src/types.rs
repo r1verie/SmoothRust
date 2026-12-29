@@ -140,6 +140,8 @@ pub(crate) enum Cmd {
     PickAllUpdates, // every optional update
     /// The Clean-up page: picks this item, looks again, cleans what is picked.
     CleanPick(String), CleanLook, CleanRun,
+    /// The Debloat page: picks a switch, does what is picked, picks everything to go back.
+    DebloatPick(&'static str), DebloatApply, DebloatBack,
     Wallpaper, LockWallpaper, LockFromDesktop,
     /// Opens a site with free wallpapers in the browser.
     WallpaperSite(&'static str),

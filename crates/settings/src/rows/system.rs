@@ -166,6 +166,7 @@ pub(crate) fn dynamic(page: usize, apps: &mut Option<Vec<ext::App>>) -> Option<V
             Some(APP.with_borrow(|a| apps_rows(list, &a.app_query, order)))
         }
         CLEAN_PAGE => Some(clean::rows()),
+        DEBLOAT_PAGE => Some(debloat::rows()),
         DEFAULT_APPS_PAGE => Some(default_apps::rows()),
         WU_PAGE => Some(wu_rows()),
         SECURITY_PAGE => Some(security::rows()),
