@@ -79,6 +79,9 @@ like folders and are packed and unpacked without another program. The same menu,
 **The task manager** opens with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>: processes, performance with graphs for every disk, network and graphics card, app
 history, startup, users, services, and rules that a program keeps after a restart.
 
+**Disk space**, found among the apps, shows what takes the space on a drive as a map: every folder and file is as large as what it holds. It needs no
+administrator rights and changes nothing; a right click shows the file in the explorer.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files and pictures. Type to search, and <kbd>Enter</kbd> puts it right where you were typing.
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder.
 

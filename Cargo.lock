@@ -545,6 +545,7 @@ dependencies = [
  "windows-numerics",
  "winresource",
  "winrust-common",
+ "wiztree",
 ]
 
 [[package]]
@@ -924,6 +925,15 @@ dependencies = [
 name = "winrust-picker"
 version = "0.1.0"
 dependencies = [
+ "windows-sys 0.61.2",
+ "winrust-common",
+]
+
+[[package]]
+name = "wiztree"
+version = "0.1.0"
+dependencies = [
+ "rust-explorer",
  "windows-sys 0.61.2",
  "winrust-common",
 ]

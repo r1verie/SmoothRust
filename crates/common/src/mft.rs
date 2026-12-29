@@ -187,6 +187,12 @@ pub fn scan_detailed(drive: char) -> Result<ScanResult, String> {
     scan_mft(drive).map(|recs| ScanResult { recs, issues: Vec::new() })
 }
 
+/// `scan_detailed` for a program without administrator rights: folder by folder, on every file system. Folders it may not look
+/// into are left out and listed.
+pub fn scan_folders(drive: char) -> Result<ScanResult, String> {
+    scan_tree(drive)
+}
+
 pub fn scan(drive: char) -> Result<HashMap<u32, Rec>, String> {
     scan_detailed(drive).map(|r| r.recs)
 }

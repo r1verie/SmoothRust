@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 rust-explorer = { path = "../files" }
 rtaskmgr-win32 = { path = "../tasks" }
+wiztree = { path = "../disk" }
 winrust-common = { path = "../common" }
 smooth-core.workspace = true
 smooth-motion.workspace = true
