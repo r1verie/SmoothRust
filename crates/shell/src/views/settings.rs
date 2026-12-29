@@ -219,6 +219,15 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Our menu on the desktop"), tr("A right click and Ctrl+V on the desktop work as in the built-in file manager"), cfg.general.own_desktop, |c| c.general.own_desktop ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
             if st.battery.is_some() {
+                l.section(own("Apps on battery"));
+                l.toggle(own("Close apps when unplugged"), own("They open again when you plug in"), cfg.unplugged.close, |c| c.unplugged.close ^= true);
+                if cfg.unplugged.close {
+                    for exe in &cfg.unplugged.apps {
+                        let k = exe.clone();
+                        l.button(&st.app_name(exe), own("Closes when unplugged"), tr("Remove"), Act::Set(Rc::new(move |c| c.unplugged.apps.retain(|x| *x != k))));
+                    }
+                    l.select(own("Add an app"), own("It has to be running to show up here"), own("Choose"), Menu::Unplugged);
+                }
                 l.section(own("Refresh rate of the laptop screen"));
                 l.toggle(own("Follow the charger"), own("Changes when it is connected or removed"), cfg.rates.auto, |c| c.rates.auto ^= true);
                 if cfg.rates.auto {

@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{own, tr};
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
@@ -20,6 +20,8 @@ const GAP: f32 = 9.0;
 const QUESTION: char = ' ';
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
+/// As many programs as fit on a small screen.
+const MOST: usize = 16;
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -113,6 +115,17 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             };
             let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
+            v
+        }
+        Menu::Unplugged => {
+            let chosen = &st.cfg.unplugged.apps;
+            let mut v: Vec<_> = st.running.iter().filter(|e| !chosen.contains(e)).take(MOST).map(|exe| {
+                let k = exe.clone();
+                i(g::ADD, &st.app_name(exe), Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.unplugged.apps.push(k.clone()))))
+            }).collect();
+            if v.is_empty() {
+                v.push(Some(Item { glyph: QUESTION, label: own("Nothing else is running").into(), act: Act::None, bad: false }));
+            }
             v
         }
         Menu::Power => vec![

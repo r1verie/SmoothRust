@@ -66,6 +66,8 @@ pub enum Menu {
     Bar,
     /// The languages to choose from.
     Language,
+    /// Programs that run, to choose one that closes on battery.
+    Unplugged,
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -364,6 +366,8 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub rates: Vec<os::refresh::Rates>,
+    /// Programs that run and could close on battery, by path. Asked for when the settings show them.
+    pub running: Vec<String>,
     pub gpu: Option<os::gpu::Gpu>,
     /// Local time at which it was first seen as it is, and how often it was seen waking up.
     pub gpu_since: i64,
@@ -467,6 +471,7 @@ impl State {
             mode: None,
             plans: vec![],
             rates: vec![],
+            running: vec![],
             gpu: None,
             gpu_since: now,
             gpu_wakes: 0,

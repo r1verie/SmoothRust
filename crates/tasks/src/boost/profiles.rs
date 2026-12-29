@@ -2,7 +2,7 @@ use crate::sys;
 use std::{fs, path::{Path, PathBuf}, ptr::null_mut, sync::Mutex};
 use super::{Id, program_data};
 
-static PROFILE_LOCK: Mutex<()> = Mutex::new(());
+pub(super) static PROFILE_LOCK: Mutex<()> = Mutex::new(());
 
 // ---------- профили ----------
 
@@ -47,6 +47,7 @@ pub fn parse_profile(text: &str) -> Option<(Id, Vec<String>, Vec<String>)> {
     let id = match lines.next()?.trim() {
         "game" => Id::Game,
         "work" => Id::Work,
+        "battery" => Id::Battery,
         _ => return None,
     };
     let (mut svcs, mut runs) = (vec![], vec![]);

@@ -208,6 +208,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Find
         }
         "menu-language" => What::Menu(Menu::Language),
+        "menu-unplugged" => What::Menu(Menu::Unplugged),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
@@ -595,6 +596,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
+    st.running = [r"C:\Program Files\Razer\RazerAppEngine\RazerAppEngine.exe", r"C:\Program Files\Epic\EpicGamesLauncher.exe"].map(String::from).to_vec();
+    st.cfg.unplugged = smooth_core::config::Unplugged { close: true, apps: st.running[..1].to_vec() };
     st.rates = vec![os::refresh::Rates { monitor: 1, now: 60, all: vec![60, 120, 165, 180, 200, 240] }];
     st.gpu = Some(os::gpu::Gpu { name: "RTX 5090".into(), awake: true, apps: vec!["notepad".into(), "regedit".into()] });
     st.gpu_wakes = 4;

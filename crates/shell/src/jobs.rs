@@ -29,6 +29,10 @@ pub enum Msg {
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     Rates(Vec<os::refresh::Rates>),
+    /// Programs that could close on battery.
+    Running(Vec<String>),
+    /// The charger went, and these programs with it.
+    Unplugged(rtaskmgr_win32::battery::Closed),
     Gpu(Option<os::gpu::Gpu>),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
@@ -417,6 +421,32 @@ pub fn agents(link: &Link) {
         let rows = os::agents::root().and_then(|r| os::agents::read(&r));
         link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
     });
+}
+
+pub fn running(link: &Link) {
+    let link = link.clone();
+    thread("running", move || link.send(Msg::Running(rtaskmgr_win32::battery::running())));
+}
+/// Close these programs, and remember them.
+pub fn unplugged(link: &Link, apps: Vec<String>) {
+    let link = link.clone();
+    thread("unplugged", move || match rtaskmgr_win32::battery::close(&unplugged_file(), &apps) {
+        Ok(c) => link.send(Msg::Unplugged(c)),
+        Err(e) => eprintln!("cannot close programs on battery: {e}"),
+    });
+}
+/// Start again what was closed on battery.
+pub fn plugged() {
+    if unplugged_file().exists() {
+        thread("plugged", || {
+            if let Err(e) = rtaskmgr_win32::battery::reopen(&unplugged_file(), |exe, args| os::util::run(exe, args, false)) {
+                eprintln!("cannot start programs again: {e}");
+            }
+        });
+    }
+}
+pub fn unplugged_file() -> std::path::PathBuf {
+    data_dir().join("unplugged.txt")
 }
 
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.

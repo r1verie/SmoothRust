@@ -383,6 +383,21 @@ pub fn is_shell(pid: u32) -> bool {
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
     pid == 0 || pid == p
 }
+/// Seconds since the desktop came up. Windows counts its own time on through a shutdown, so that does not tell.
+pub fn signed_in_for() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid));
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let [mut from, mut a, mut b, mut c] = [FILETIME::default(); 4];
+        let r = GetProcessTimes(p, &mut from, &mut a, &mut b, &mut c);
+        let _ = CloseHandle(p);
+        r.ok()?;
+        let t = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+        Some(t(GetSystemTimeAsFileTime()).saturating_sub(t(from)) / 10_000_000)
+    }
+}
 /// End a program, but never the desktop.
 pub fn end_task(pid: u32) -> bool {
     !is_shell(pid) && end(pid)

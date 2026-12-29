@@ -72,6 +72,8 @@ pub enum Tick {
     Calendars,
     Github,
     Agents,
+    /// The charger came or went, and stayed that way for a moment.
+    Charger,
     /// Is there a new version?
     Update,
     /// The new version waits for nobody to be here.
@@ -107,6 +109,8 @@ const LOOK: u64 = 6 * 3600 * 1000;
 const AWAY: u32 = 120;
 /// The card may wake every minute. Nobody wants to hear that every minute.
 const GPU_AGAIN: Duration = Duration::from_secs(300);
+/// How long the charger has to stay in or out before programs close or open: a loose plug must not do it.
+const CHARGER: u64 = 5000;
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -226,6 +230,8 @@ pub struct App {
     said: (String, Instant),
     /// When the pill last told that the card woke up.
     gpu_said: Option<Instant>,
+    /// Whether it was plugged in when programs were last closed or opened for it.
+    charger: Option<bool>,
     gpu_watched: bool,
     /// How many times in a row the screens could not be set up.
     failed: u32,
@@ -347,6 +353,7 @@ impl App {
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             gpu_said: None,
+            charger: None,
             gpu_watched: false,
             failed: 0,
             tray_click: None,
@@ -387,6 +394,13 @@ impl App {
         a.wallpaper();
         a.power();
         a.auto_rate();
+        // At sign-in the other programs are still starting. Later, whoever opened one on battery wants it.
+        if wins::signed_in_for().is_some_and(|s| s < 180) {
+            a.after(Tick::Charger, 45_000);
+        } else {
+            a.charger = a.st.battery.map(|b| b.plugged).filter(|p| !p);
+            a.after(Tick::Charger, 5000);
+        }
         let now = Instant::now();
         // Starting takes more memory than running.
         a.after(Tick::Trim, 30_000);
@@ -718,6 +732,7 @@ impl App {
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
+            Tick::Charger => self.charger(),
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
@@ -845,6 +860,7 @@ impl App {
                 self.power();
                 self.refresh_power();
                 self.auto_rate();
+                self.later(Tick::Charger, CHARGER);
             }
             Ev::Visible(on) => {
                 self.screen_time();
@@ -855,6 +871,7 @@ impl App {
                 if self.power() {
                     self.refresh_power();
                     self.auto_rate();
+                    self.later(Tick::Charger, CHARGER);
                 }
             }
             Ev::Explorer => {
@@ -1045,6 +1062,23 @@ impl App {
                 }
             }
             Msg::Gpu(g) => self.gpu(g),
+            Msg::Running(v) => {
+                for exe in &v {
+                    st.icon(exe);
+                }
+                st.running = v;
+                self.dirty |= topic::ALL;
+            }
+            Msg::Unplugged(c) => {
+                let names = |v: &[String]| v.iter().map(|e| self.st.app_name(e)).collect::<Vec<_>>().join(", ");
+                let (closed, stayed) = (names(&c.closed), names(&c.stayed));
+                let quiet = self.quiet();
+                if !stayed.is_empty() {
+                    self.say(&own("Still open: {}").replace("{}", &stayed), own("It may be asking about something unsaved"));
+                } else if !closed.is_empty() && !quiet {
+                    self.say(&own("Closed on battery: {}").replace("{}", &closed), own("Opens again when you plug in"));
+                }
+            }
             Msg::InUse(v) => {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
@@ -1741,6 +1775,19 @@ impl App {
             let _ = self.to.rates.send(os::refresh::Cmd::Auto { plugged: b.plugged, battery: r.battery, mains: r.plugged });
         }
     }
+    /// Chosen programs close when the charger goes and come back with it. One that is opened on battery stays.
+    fn charger(&mut self) {
+        let Some(b) = self.st.battery.filter(|_| !self.run.trial && !self.run.hands_off) else { return };
+        let u = &self.st.cfg.unplugged;
+        if self.charger.replace(b.plugged) == Some(b.plugged) {
+            return;
+        }
+        if b.plugged {
+            jobs::plugged();
+        } else if u.close && !u.apps.is_empty() {
+            jobs::unplugged(&self.link, u.apps.clone());
+        }
+    }
     fn gpu(&mut self, g: Option<os::gpu::Gpu>) {
         let was = std::mem::replace(&mut self.st.gpu, g);
         // It can also be about the programs that use it.
@@ -1799,6 +1846,9 @@ impl App {
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
         self.clear_tray_menu();
+        if what == What::Settings(Page::General) && !self.run.hands_off {
+            jobs::running(&self.link);
+        }
         self.close_menu();
         self.cancel(Tick::Unhover);
         // A screen that has just lost its bar cannot show anything.
@@ -2365,6 +2415,9 @@ impl App {
         if was.rates != now.rates {
             let _ = self.to.rates.send(os::refresh::Cmd::Forget);
             self.auto_rate();
+        }
+        if was.unplugged.close && !now.unplugged.close && !self.run.trial && !self.run.hands_off {
+            jobs::plugged();
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);

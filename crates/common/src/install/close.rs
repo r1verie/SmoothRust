@@ -2,7 +2,7 @@
 use windows_sys::{Win32::{Foundation::{HWND, LPARAM}, UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE}}, core::BOOL};
 
 /// The visible top windows of these processes, with the process of each.
-pub(super) fn windows_of(pids: &[u32]) -> Vec<(isize, u32)> {
+pub fn windows_of(pids: &[u32]) -> Vec<(isize, u32)> {
     unsafe extern "system" fn collect(h: HWND, lp: LPARAM) -> BOOL {
         let mut pid = 0;
         unsafe {
@@ -19,11 +19,15 @@ pub(super) fn windows_of(pids: &[u32]) -> Vec<(isize, u32)> {
     v
 }
 
+pub fn ask_to_close(window: isize) {
+    unsafe { PostMessageW(window as HWND, WM_CLOSE, 0, 0) };
+}
+
 /// Asks `windows` to close and waits up to 3 s for their processes to end: Notepad may hold unsaved text. Processes without
 /// a window are ended. None is started again: which of the tools were open is not known.
 pub(super) fn close(pids: &[u32], windows: &[(isize, u32)]) {
     for &(w, _) in windows {
-        unsafe { PostMessageW(w as HWND, WM_CLOSE, 0, 0) };
+        ask_to_close(w);
     }
     for pid in pids.iter().filter(|pid| !windows.iter().any(|(_, p)| p == *pid)) {
         crate::proc::kill(*pid);

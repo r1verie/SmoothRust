@@ -127,6 +127,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub rates: Rates,
+    pub unplugged: Unplugged,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -265,6 +266,15 @@ pub struct Alerts {
     pub muted: Vec<String>,
     /// Say so when the NVIDIA card wakes up on battery.
     pub gpu: bool,
+}
+
+/// Programs that close when the charger goes, and come back with it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Unplugged {
+    pub close: bool,
+    /// Paths of programs.
+    pub apps: Vec<String>,
 }
 
 /// Refresh rates of the laptop's own screen, in Hz; 0 is the highest it has.
@@ -425,6 +435,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             rates: section(&t, "rates"),
+            unplugged: section(&t, "unplugged"),
         };
         c.repair();
         c
@@ -491,6 +502,7 @@ mod tests {
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         c.bar.order.push(Island::Gpu);
+        c.unplugged = Unplugged { close: true, apps: vec!["C:/R/R.exe".into()] };
         (c.alerts.gpu, c.rates) = (true, Rates { auto: true, battery: 120, plugged: 240 });
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }

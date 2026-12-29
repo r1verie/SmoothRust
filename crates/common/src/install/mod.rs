@@ -9,6 +9,7 @@ mod close;
 mod stale;
 mod updates;
 
+pub use close::{ask_to_close, windows_of};
 pub use stale::{
     CompState, component_exe_paths, component_statuses, is_running_stale, matches_exe_or_old,
     read_last_install_log_autoupdate, restart_all_stale_components, restart_stale_component,

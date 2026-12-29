@@ -3,6 +3,7 @@
 extern crate winrust_common;
 mod app;
 mod boost;
+pub use boost::battery;
 mod data;
 mod draw;
 mod events;
