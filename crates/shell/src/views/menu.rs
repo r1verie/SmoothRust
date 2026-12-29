@@ -127,7 +127,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = vec![];
             // Its own menu is out of reach, so at least offer to bring it up.
-            if let Some(n) = st.tray.iter().position(|t| t.pin_key == *key && t.stand_in.is_some()) {
+            if let Some(n) = st.tray.iter().position(|t| t.pin_key == *key && t.stand_in.as_ref().is_some_and(|e| !e.is_empty())) {
                 rows.push(i(g::WINDOW, tr("Open"), Act::Tray(n)));
             }
             rows.push(i(glyph, label, super::quick::toggle_pin(key.clone())));

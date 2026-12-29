@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
@@ -29,7 +30,7 @@ pub struct Icon {
     callback: u32,
     version: u32,
     /// Its program did not tell us about it; Windows did. Then nobody knows how to pass a click on,
-    /// and this is the program to open instead.
+    /// and this is the program to open instead. Empty for a service, which there is no use in opening.
     pub stand_in: Option<String>,
 }
 
@@ -422,9 +423,37 @@ fn for_tray(h: HWND) -> bool {
     let name = String::from_utf16_lossy(&name[..len as usize]).to_lowercase();
     ["traywindow", "trayicon", "notifyicon"].iter().any(|n| name.contains(n))
 }
-/// Icons that programs gave to Explorer before we were there. Some ignore the request to send them
-/// again: Riot Vanguard and the Riot Client do. Windows keeps a record of every icon there ever was,
-/// and tells which of them are there now.
+/// The names of all programs. Windows tells them even of services whose path it keeps to itself.
+fn names() -> Vec<(u32, String)> {
+    let mut out = vec![];
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            out.push((e.th32ProcessID, text(&e.szExeFile)));
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    out
+}
+/// Whether a record, its path in small letters and without the known folder, is of this program.
+/// Of a service we know only the name.
+fn is_of(exe: &str, end: &str) -> bool {
+    let exe = exe.to_lowercase();
+    if exe.contains('\\') { exe.ends_with(end) } else { !exe.is_empty() && end.rsplit('\\').next() == Some(&exe) }
+}
+/// A recorded path may start with the number of a known folder.
+fn whole_path(path: &str) -> String {
+    let Some((folder, rest)) = path.split_once('}') else { return path.into() };
+    let Ok(folder) = GUID::try_from(folder.trim_start_matches('{')) else { return path.into() };
+    let start = unsafe { SHGetKnownFolderPath(&folder, KF_FLAG_DEFAULT, None) }.map(crate::util::take).unwrap_or_default();
+    format!("{start}{rest}")
+}
+/// Icons that programs gave to Explorer before we were there, or while its window was in front of ours.
+/// Some ignore the request to send them again: Riot Vanguard and the Riot Client do. Windows keeps a
+/// record of every icon there ever was, and tells which of them are there now.
 fn recorded() -> Vec<Icon> {
     const LIST: &str = r"Control Panel\NotifyIconSettings";
     unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
@@ -440,18 +469,23 @@ fn recorded() -> Vec<Icon> {
             after = Some(h);
         }
     }
+    let names = names();
     let mut programs: Vec<(u32, String, Vec<HWND>)> = vec![];
     for h in windows {
         let pid = crate::wins::pid(h);
         match programs.iter_mut().find(|p| p.0 == pid) {
             Some(p) => p.2.push(h),
-            None => programs.push((pid, crate::util::process_path(pid).unwrap_or_default(), vec![h])),
+            None => {
+                let name = || names.iter().find(|n| n.0 == pid).map(|n| n.1.clone());
+                programs.push((pid, crate::util::process_path(pid).or_else(name).unwrap_or_default(), vec![h]));
+            }
         }
     }
     programs.retain(|p| p.0 != std::process::id() && !p.1.is_empty() && !p.1.to_lowercase().ends_with("\\explorer.exe"));
     let there = |hwnd: HWND, uid: u32, guid: GUID| unsafe {
         let n = NOTIFYICONIDENTIFIER { cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: hwnd, uID: uid, guidItem: guid };
-        Shell_NotifyIconGetRect(&n).is_ok()
+        // One that its program keeps hidden has no place.
+        Shell_NotifyIconGetRect(&n).is_ok_and(|r| r.right > r.left)
     };
     let mut out: Vec<Icon> = vec![];
     for key in crate::util::reg_keys(HKEY_CURRENT_USER, LIST) {
@@ -467,10 +501,12 @@ fn recorded() -> Vec<Icon> {
         let guid = GUID::try_from(string("IconGuid").trim_matches(['{', '}'])).unwrap_or_default();
         let named = guid != GUID::zeroed();
         let uid = crate::util::reg_u32(HKEY_CURRENT_USER, &key, "UID").unwrap_or(0);
-        for (_, exe, windows) in programs.iter().filter(|p| p.1.to_lowercase().ends_with(end)) {
+        for (_, exe, windows) in programs.iter().filter(|p| is_of(&p.1, end)) {
+            // Two programs can share a name, so then only the word of Windows counts.
+            let service = !exe.contains('\\');
             // When Explorer starts again it forgets these icons, as their programs do not send them twice.
             // A window made for the icon tells that it is still meant to be there.
-            let made_for_it = || windows.iter().find(|h| for_tray(**h));
+            let made_for_it = || windows.iter().find(|h| !service && for_tray(**h));
             let owner = if named { made_for_it().or_else(|| windows.first().filter(|_| there(HWND::default(), 0, guid))) } else { windows.iter().find(|h| there(**h, uid, guid)).or_else(made_for_it) };
             let Some(owner) = owner else { continue };
             let Some(image) = bytes("IconSnapshot").and_then(|b| image::decode(&b, 64).ok()) else { continue };
@@ -481,9 +517,9 @@ fn recorded() -> Vec<Icon> {
                 uid,
                 guid,
                 pin_key: if named { format!("guid:{guid:032x}") } else { format!("app:{}:{uid}", name.to_lowercase()) },
-                tip: if tip.is_empty() { crate::wins::describe(exe) } else { tip },
+                tip: if !tip.is_empty() { tip } else if service { crate::wins::describe(&whole_path(&string("ExecutablePath"))) } else { crate::wins::describe(exe) },
                 image: Some(image.into()),
-                stand_in: Some(exe.clone()),
+                stand_in: Some(if service { String::new() } else { exe.clone() }),
                 ..Default::default()
             });
             break;
@@ -491,15 +527,18 @@ fn recorded() -> Vec<Icon> {
     }
     out
 }
-/// Take over what is not known yet.
-fn fill_in(list: &mut Vec<Icon>, found: Vec<Icon>) -> bool {
-    let n = list.len();
+/// Take over what is not known yet. Returns the windows it belongs to.
+fn fill_in(list: &mut Vec<Icon>, found: Vec<Icon>) -> Vec<isize> {
+    let mut new = vec![];
     for f in found {
         if !list.iter().any(|i| if f.guid != 0 { i.guid == f.guid } else { i.hwnd == f.hwnd && i.uid == f.uid }) {
+            if !new.contains(&f.hwnd) {
+                new.push(f.hwnd);
+            }
             list.push(f);
         }
     }
-    n != list.len()
+    new
 }
 static FOUND: Mutex<Vec<Icon>> = Mutex::new(vec![]);
 static TURN: AtomicU32 = AtomicU32::new(0);
@@ -553,10 +592,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let found = std::mem::take(&mut *FOUND.lock().unwrap());
                 let news = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
-                    fill_in(&mut host.icons, found).then(|| (host.post.clone(), host.icons.clone()))
+                    let new = fill_in(&mut host.icons, found);
+                    (!new.is_empty()).then(|| (host.post.clone(), host.icons.clone(), new))
                 });
-                if let Some((p, i)) = news {
+                if let Some((p, i, new)) = news {
                     p(Event::Icons(i));
+                    // Most send all of it when asked, and then their icon can be clicked as well.
+                    for owner in new {
+                        let _ = PostMessageW(Some(hwnd(owner)), RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+                    }
                 }
                 LRESULT(0)
             }
@@ -579,6 +623,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 if first.is_some_and(|f| f != h) {
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
+                    // What programs sent in the meantime went past us, so look at the record again.
+                    if TURN.load(Relaxed) > 4 {
+                        TURN.store(0, Relaxed);
+                    }
                 }
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
@@ -776,10 +824,26 @@ mod tests {
     fn what_windows_remembers_gives_way_to_the_program() {
         let old = Icon { hwnd: 7, uid: 1, stand_in: Some("a.exe".into()), ..Default::default() };
         let mut l = vec![];
-        assert!(fill_in(&mut l, vec![old.clone()]));
-        assert!(!fill_in(&mut l, vec![old]), "once is enough");
+        let other = Icon { uid: 2, ..old.clone() };
+        assert_eq!(fill_in(&mut l, vec![old.clone(), other]), [7], "its window is asked once, even for two icons");
+        assert!(fill_in(&mut l, vec![old]).is_empty(), "once is enough");
         apply(&mut l, &parse(&wire(ADD, 1, NIF_MESSAGE.0, "")).unwrap(), |_| None, drop);
         assert!(l.iter().any(|i| i.stand_in.is_none()));
+    }
+    #[test]
+    fn a_service_is_known_by_its_name() {
+        let end = r"\nvidia\display.nvcontainer\nvdisplay.container.exe";
+        assert!(is_of("NVDisplay.Container.exe", end));
+        assert!(is_of(r"C:\Windows\System32\NVIDIA\Display.NvContainer\NVDisplay.Container.exe", end));
+        assert!(!is_of(r"C:\Other\NVDisplay.Container.exe", end), "a path that is known has to fit");
+        assert!(!is_of("Container.exe", end), "the whole name and not its end");
+        assert!(!is_of("", end));
+    }
+    #[test]
+    fn a_known_folder_gets_its_path() {
+        let path = whole_path(r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\kernel32.dll");
+        assert!(std::path::Path::new(&path).is_file(), "{path}");
+        assert_eq!(whole_path(r"C:\a.exe"), r"C:\a.exe");
     }
     #[test]
     #[ignore = "shows what is on this computer"]

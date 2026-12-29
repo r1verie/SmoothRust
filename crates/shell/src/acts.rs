@@ -359,7 +359,7 @@ impl App {
 
             // Its program can only be opened; see `stand_in`.
             Act::Tray(i) if self.st.tray.get(i).is_some_and(|t| t.stand_in.is_some()) => {
-                if let Some(exe) = self.st.tray[i].stand_in.clone() {
+                if let Some(exe) = self.st.tray[i].stand_in.clone().filter(|e| !e.is_empty()) {
                     self.close(false);
                     util::thread("open", move || {
                         util::open(&exe);
@@ -368,7 +368,7 @@ impl App {
             }
             Act::TrayMenu(i) if self.st.tray.get(i).is_some_and(|t| t.stand_in.is_some()) => {
                 let t = &self.st.tray[i];
-                let pid = tray::owner_pid(t);
+                let pid = if t.stand_in.as_deref() == Some("") { 0 } else { tray::owner_pid(t) };
                 let menu = Menu::Tray((pid != 0).then_some(pid), t.pin_key.clone());
                 self.act(Act::Open(What::Menu(menu)), at);
             }
