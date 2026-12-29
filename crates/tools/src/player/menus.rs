@@ -90,7 +90,9 @@ pub(super) fn open(h: HWND, i: usize) {
     let r = geom().menu[i];
     UI.with_borrow_mut(|u| u.open = Some(i));
     redraw(h);
-    choose(h, &rows(i), POINT { x: r.left, y: r.bottom + px(2) }, None);
+    let mut at = POINT { x: r.left, y: r.bottom + px(2) };
+    unsafe { windows_sys::Win32::Graphics::Gdi::ClientToScreen(h, &mut at) }; // menus are placed on the screen
+    choose(h, &rows(i), at, None);
     UI.with_borrow_mut(|u| u.open = None);
     redraw(h);
 }
