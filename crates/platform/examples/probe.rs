@@ -150,6 +150,7 @@ fn main() {
             "gpu" => {
                 let ms = std::env::var("GPU_MS").ok().and_then(|n| n.parse().ok()).unwrap_or(1000);
                 let card = gpu::Card::find().expect("no NVIDIA card");
+                println!("used by {:?}, {:?}", gpu::apps(), t.elapsed());
                 let (mut was, mut wakes, mut looks, mut cost) = (None, 0, 0, std::time::Duration::ZERO);
                 while t.elapsed().as_secs() < 12 {
                     let l = Instant::now();
@@ -163,6 +164,11 @@ fn main() {
                     wait(ms);
                 }
                 println!("{} woke {wakes} times; a look takes {:?}", card.name, cost / looks);
+            }
+            "gpu-watch" => {
+                let tx = gpu::start(show("card"));
+                let _ = tx.send(true);
+                wait(20000);
             }
             "refresh" => {
                 let tx = refresh::start(show("rates"));

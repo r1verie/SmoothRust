@@ -486,7 +486,7 @@ fn for_tray(h: HWND) -> bool {
     ["traywindow", "trayicon", "notifyicon"].iter().any(|n| name.contains(n))
 }
 /// The names of all programs. Windows tells them even of services whose path it keeps to itself.
-fn names() -> Vec<(u32, String)> {
+pub(crate) fn names() -> Vec<(u32, String)> {
     let mut out = vec![];
     unsafe {
         let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };

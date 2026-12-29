@@ -596,7 +596,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.rates = vec![os::refresh::Rates { monitor: 1, now: 60, all: vec![60, 120, 165, 180, 200, 240] }];
-    st.gpu = Some(os::gpu::Gpu { name: "RTX 5090".into(), awake: true });
+    st.gpu = Some(os::gpu::Gpu { name: "RTX 5090".into(), awake: true, apps: vec!["notepad".into(), "regedit".into()] });
     st.gpu_wakes = 4;
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];

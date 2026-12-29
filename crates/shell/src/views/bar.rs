@@ -97,7 +97,7 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
-        Island::Gpu => gpu_state(st).into(),
+        Island::Gpu => gpu_state(st),
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         _ => String::new(),
     }
@@ -169,11 +169,14 @@ pub fn speed(v: f64) -> String {
     format!("{}{}", bytes(v as u64), tr("/s"))
 }
 
-pub fn gpu_state(st: &State) -> &'static str {
+/// Who uses it, or else whether it is awake: it can be so without anyone using it.
+pub fn gpu_state(st: &State) -> String {
     match &st.gpu {
-        Some(g) if g.awake => own("awake"),
-        Some(_) => own("asleep"),
-        None => own("not found"),
+        Some(g) if g.awake && g.apps.len() == 1 => own("1 app").into(),
+        Some(g) if g.awake && !g.apps.is_empty() => own("{} apps").replace("{}", &g.apps.len().to_string()),
+        Some(g) if g.awake => own("awake").into(),
+        Some(_) => own("asleep").into(),
+        None => own("not found").into(),
     }
 }
 /// Awake is fine on mains and costs hours on battery.
@@ -396,7 +399,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(8.0);
             f.text(st.gpu.as_ref().map_or("GPU", |g| &g.name), 13.0, 600, c.text);
             f.gap(6.0);
-            f.sized(gpu_state(st), own("asleep"), 12.5, 400, c.dim);
+            f.sized(&gpu_state(st), own("asleep"), 12.5, 400, c.dim);
         }
         Island::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);

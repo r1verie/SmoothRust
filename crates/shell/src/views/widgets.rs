@@ -30,7 +30,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Gpu => (360.0, PAD * 2.0 + 30.0 + 86.0 + 12.0 + 50.0),
+            Island::Gpu => (360.0, PAD * 2.0 + 30.0 + 86.0 + 12.0 + 34.0 + st.gpu.as_ref().map_or(0, |g| g.apps.len()).clamp(1, TOP) as f32 * 38.0 + 8.0 + 50.0),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -154,6 +154,22 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.text(&state, rect(q.x, q.y + 16.0, q.w, 24.0), 16.0, 600, c.text);
             let woke = own("Woke up {}× while this was running").replace("{}", &st.gpu_wakes.to_string());
             ui.text(&woke, rect(q.x, q.y + 46.0, q.w, 20.0), 12.5, 400, c.dim);
+            ui.text(own("Apps that use it"), a.cut_top(28.0), 12.5, 600, c.dim);
+            a.cut_top(6.0);
+            let apps = st.gpu.as_ref().map_or(&[][..], |g| &g.apps);
+            if apps.is_empty() {
+                ui.text(own("None right now"), a.cut_top(38.0), 13.0, 400, c.text);
+            }
+            for (n, exe) in apps.iter().take(TOP).enumerate() {
+                let mut r = a.cut_top(38.0);
+                ui.picture(&IconRef::App(exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
+                r.cut_left(10.0);
+                if n + 1 == TOP && apps.len() > TOP {
+                    ui.right(&own("and {} more").replace("{}", &(apps.len() - TOP).to_string()), r.cut_right(90.0), 12.5, 400, c.dim);
+                }
+                ui.text(&st.app_name(exe), r, 13.0, 400, c.text);
+            }
+            a.cut_top(8.0);
             let r = a.cut_top(50.0);
             let label = own("Tell me when it wakes on battery");
             ui.card(r);

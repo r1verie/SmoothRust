@@ -1743,7 +1743,13 @@ impl App {
     }
     fn gpu(&mut self, g: Option<os::gpu::Gpu>) {
         let was = std::mem::replace(&mut self.st.gpu, g);
-        self.st.gpu_since = util::local_now();
+        // It can also be about the programs that use it.
+        if was.as_ref().map(|g| g.awake) != self.st.gpu.as_ref().map(|g| g.awake) {
+            self.st.gpu_since = util::local_now();
+        }
+        for exe in self.st.gpu.iter().flat_map(|g| &g.apps) {
+            self.st.icon(exe);
+        }
         self.dirty |= topic::POWER;
         let Some(name) = self.st.gpu.as_ref().filter(|g| g.awake && was.is_some_and(|w| !w.awake)).map(|g| g.name.clone()) else { return };
         self.st.gpu_wakes += 1;
