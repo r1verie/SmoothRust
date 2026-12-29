@@ -259,8 +259,70 @@ impl Restart {
     }
 }
 
+/// Where the clicks on an icon go. Programs tell it once, and some (NVIDIA's) not again when a bar that started anew asks.
+#[derive(Clone, Debug, PartialEq)]
+struct Address {
+    pid: u32,
+    hwnd: isize,
+    uid: u32,
+    guid: u128,
+    callback: u32,
+    version: u32,
+    class: String,
+}
+impl Address {
+    fn of(i: &Icon, owner: impl Fn(isize) -> (u32, String)) -> Option<Address> {
+        let (pid, class) = owner(i.hwnd);
+        (pid != 0 && i.callback != 0).then(|| Address { pid, hwnd: i.hwnd, uid: i.uid, guid: i.guid, callback: i.callback, version: i.version, class })
+    }
+    fn line(&self) -> String {
+        format!("{} {} {} {:x} {} {} {}\n", self.pid, self.hwnd, self.uid, self.guid, self.callback, self.version, self.class)
+    }
+    fn read(line: &str) -> Option<Address> {
+        let mut p = line.splitn(7, ' ');
+        Some(Address {
+            pid: p.next()?.parse().ok()?,
+            hwnd: p.next()?.parse().ok()?,
+            uid: p.next()?.parse().ok()?,
+            guid: u128::from_str_radix(p.next()?, 16).ok()?,
+            callback: p.next()?.parse().ok()?,
+            version: p.next()?.parse().ok()?,
+            class: p.next()?.into(),
+        })
+    }
+    /// Its window is still there and has not gone to another program.
+    fn holds(&self, owner: impl Fn(isize) -> (u32, String)) -> bool {
+        let (pid, class) = owner(self.hwnd);
+        pid == self.pid && class == self.class
+    }
+}
+/// Keep an address in place of an older one. Returns whether it is news.
+fn keep(known: &mut Vec<Address>, a: Address) -> bool {
+    if known.contains(&a) {
+        return false;
+    }
+    known.retain(|k| if a.guid != 0 { k.guid != a.guid } else { (k.hwnd, k.uid) != (a.hwnd, a.uid) });
+    known.push(a);
+    true
+}
+/// An icon that Windows told us about can be clicked after all if its program told an earlier bar how.
+fn resume(i: &mut Icon, known: &[Address], owner: impl Fn(isize) -> (u32, String)) {
+    if let Some(a) = known.iter().find(|a| i.matches(a.guid, a.hwnd, a.uid) && a.guid == i.guid && a.holds(&owner)) {
+        (i.hwnd, i.uid, i.callback, i.version, i.stand_in) = (a.hwnd, a.uid, a.callback, a.version, None);
+    }
+}
+fn owner_of(w: isize) -> (u32, String) {
+    (window_pid(w), crate::wins::class_of(w))
+}
+fn note() -> std::path::PathBuf {
+    crate::util::data_dir().join("tray.txt")
+}
+
 struct Host {
     icons: Vec<Icon>,
+    known: Vec<Address>,
+    /// `known` is to be written down at the next tick.
+    news: bool,
     post: Post<Event>,
     restart: Restart,
 }
@@ -573,6 +635,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                             // Told that there is no such icon, many programs add it anew, and then we know all of it.
                             let half = r.what == MODIFY && host.icons.iter().any(|i| i.stand_in.is_some() && i.hwnd == r.hwnd && i.uid == r.uid);
                             ok = LRESULT(!half as isize);
+                            if matches!(r.what, ADD | SETVERSION) || r.what == MODIFY && r.flags & NIF_MESSAGE.0 != 0 {
+                                let guid = if r.flags & NIF_GUID.0 != 0 { r.guid } else { 0 };
+                                let a = host.icons.iter().find(|i| i.matches(guid, r.hwnd, r.uid)).and_then(|i| Address::of(i, owner_of));
+                                host.news |= a.is_some_and(|a| keep(&mut host.known, a));
+                            }
                             if changed {
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
@@ -589,9 +656,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 ok
             }
             WM_TIMER if w.0 == FILL => {
-                let found = std::mem::take(&mut *FOUND.lock().unwrap());
+                let mut found = std::mem::take(&mut *FOUND.lock().unwrap());
                 let news = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
+                    found.iter_mut().for_each(|i| resume(i, &host.known, owner_of));
                     let new = fill_in(&mut host.icons, found);
                     (!new.is_empty()).then(|| (host.post.clone(), host.icons.clone(), new))
                 });
@@ -633,6 +701,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let host = host.as_mut()?;
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    if std::mem::take(&mut host.news) {
+                        host.known.retain(|a| a.holds(owner_of));
+                        let _ = smooth_core::store::write_atomic(&note(), host.known.iter().map(Address::line).collect::<String>().as_bytes());
+                    }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
@@ -669,7 +741,8 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
+        let known = std::fs::read_to_string(note()).unwrap_or_default().lines().filter_map(Address::read).filter(|a| a.holds(owner_of)).collect();
+        HOST.set(Some(Host { icons: vec![], known, news: false, post, restart: Restart::default() }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -829,6 +902,32 @@ mod tests {
         assert!(fill_in(&mut l, vec![old]).is_empty(), "once is enough");
         apply(&mut l, &parse(&wire(ADD, 1, NIF_MESSAGE.0, "")).unwrap(), |_| None, drop);
         assert!(l.iter().any(|i| i.stand_in.is_none()));
+    }
+    #[test]
+    fn a_new_bar_knows_where_clicks_went() {
+        let owner = |h: isize| if h == 42 { (7, "Some Class".to_string()) } else { (0, String::new()) };
+        let told = Icon { hwnd: 42, uid: 3, guid: 5, callback: 1234, version: 4, ..Default::default() };
+        let mut known = vec![];
+        assert!(keep(&mut known, Address { callback: 1, ..Address::of(&told, owner).unwrap() }));
+        assert!(keep(&mut known, Address::of(&told, owner).unwrap()));
+        assert!(!keep(&mut known, Address::of(&told, owner).unwrap()), "nothing new to write down");
+        assert_eq!(known.len(), 1, "the older one is gone");
+        let known: Vec<_> = known.iter().map(Address::line).collect::<String>().lines().filter_map(Address::read).collect();
+        // Windows knows the icon, but perhaps by another window of its program.
+        let found = Icon { hwnd: 40, guid: 5, stand_in: Some(String::new()), ..Default::default() };
+        let mut i = found.clone();
+        resume(&mut i, &known, owner);
+        assert_eq!(i, told);
+        for (h, class) in [(7, "Another"), (8, "Some Class")] {
+            let mut i = found.clone();
+            resume(&mut i, &known, |_| (h, class.to_string()));
+            assert_eq!(i, found, "the window has gone to somebody else");
+        }
+        let mut other = Icon { guid: 0, hwnd: 42, uid: 4, ..found.clone() };
+        resume(&mut other, &known, owner);
+        assert!(other.stand_in.is_some(), "another icon of the same window");
+        assert_eq!(Address::of(&found, owner), None);
+        assert_eq!(Address::read("7 42 rubbish"), None);
     }
     #[test]
     fn a_service_is_known_by_its_name() {
