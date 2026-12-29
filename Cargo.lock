@@ -946,6 +946,8 @@ name = "wintools"
 version = "0.1.0"
 dependencies = [
  "rust-explorer",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
  "winrust-common",
  "winrust-picker",

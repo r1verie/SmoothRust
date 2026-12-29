@@ -152,6 +152,8 @@ pub struct General {
     pub own_pictures: bool,
     /// Plain texts in the file manager open in the editor in here, and Windows offers it under "Open with".
     pub own_texts: bool,
+    /// Films and music in the file manager open in the player in here. Windows offers it under "Open with" either way.
+    pub own_media: bool,
     /// A right click on the desktop opens the menu in here, and Ctrl+V there copies with us.
     pub own_desktop: bool,
     /// Alt+Space opens the quick search.
@@ -338,6 +340,7 @@ impl Default for General {
             own_tasks: true,
             own_pictures: true,
             own_texts: true,
+            own_media: false,
             own_desktop: true,
             find_key: true,
             clock: Clock::Auto,

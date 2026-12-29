@@ -1,11 +1,12 @@
 //! Small programs in place of those that come with Windows, from WinRust's wintools (see licenses/winrust) in our look.
-//! They are the text editor and the calculator. `gui`, `theme`, `draw` and `anim` are what they share.
+//! They are the text editor, the calculator and the player. `gui`, `theme`, `draw` and `anim` are what they share.
 mod anim;
 pub mod calc;
 mod draw;
 mod gui;
 mod look_order;
 pub mod notepad;
+pub mod player;
 mod richedit;
 mod theme;
 

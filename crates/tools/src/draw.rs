@@ -51,6 +51,16 @@ pub fn text(dc: HDC, s: &str, r: RECT, colour: u32, f: &Font, format: u32) {
     }
 }
 
+/// The height `s` takes when wrapped to `width`.
+pub fn height(dc: HDC, s: &str, width: i32, f: &Font, format: u32) -> i32 {
+    unsafe {
+        let old = SelectObject(dc, f.0);
+        let (_, h) = winrust_common::dwrite::measure_text(dc, s, width, format | DT_NOPREFIX);
+        SelectObject(dc, old);
+        h
+    }
+}
+
 pub fn width(dc: HDC, s: &str, f: &Font) -> i32 {
     unsafe {
         let old = SelectObject(dc, f.0);
@@ -111,4 +121,18 @@ pub fn buffered(dc: HDC, r: RECT, f: impl FnOnce(HDC, RECT)) {
 
 pub fn point(lp: LPARAM) -> (i32, i32) {
     ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32)
+}
+
+pub fn inside(r: &RECT, (x, y): (i32, i32)) -> bool {
+    x >= r.left && x < r.right && y >= r.top && y < r.bottom
+}
+
+/// Asks for WM_MOUSELEAVE once the pointer leaves `h`.
+pub fn track_leave(h: HWND) {
+    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+    unsafe { TrackMouseEvent(&mut t) };
+}
+
+pub fn hand() {
+    unsafe { SetCursor(LoadCursorW(null_mut(), IDC_HAND)) };
 }

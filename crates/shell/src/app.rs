@@ -1543,7 +1543,7 @@ impl App {
             crate::instead::wish(self.host, g.own_tasks);
         }
         if on {
-            crate::parts::offer(g.own_pictures, g.own_texts);
+            crate::parts::offer(g.own_pictures, g.own_texts, true);
         }
         if on && g.own_files {
             crate::parts::take_folders();

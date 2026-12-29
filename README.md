@@ -94,6 +94,10 @@ overwrites a file that another program has changed. Find and replace, line ends,
 **Smooth Calculator** is standard, scientific and for programmers, and converts units: <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>4</kbd>. A double click on a line of the
 history goes on with its result.
 
+**Smooth Player** plays films and music, whatever Windows has the codecs for, with an `.srt` file next to a film as its subtitles. <kbd>Space</kbd> pauses, the arrow
+keys seek and change the volume, <kbd>F</kbd> fills the screen, and <kbd>G</kbd> and <kbd>H</kbd> shift the subtitles. What Windows cannot play it offers to open in VLC, if
+that is installed. It is under *Open with*, and a switch in the settings makes it open films and music in the file manager.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files and pictures. Type to search, and <kbd>Enter</kbd> puts it right where you were typing.
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder.
 
