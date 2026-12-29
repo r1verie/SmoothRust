@@ -224,23 +224,44 @@ fn offer_kind(Kind(id, kind, icon, name): &Kind, line: Option<String>, exts: &[&
     let classes = r"Software\Classes";
     let root = format!(r"{classes}\{id}");
     let command = format!(r"{root}\shell\open\command");
-    if util::reg_text(HKEY_CURRENT_USER, &command, "") == line {
+    // the first version was on the list of every type, and Windows forgot what had opened some of them
+    if util::reg_text(HKEY_CURRENT_USER, &command, "") == line && (line.is_none() || util::reg_text(HKEY_CURRENT_USER, &root, CAREFUL).is_some()) {
         return;
     }
-    let lists = exts.iter().map(|e| format!(r"{classes}\.{e}\OpenWithProgids"));
+    let list = |e: &str| format!(r"{classes}\.{e}\OpenWithProgids");
+    exts.iter().for_each(|e| util::reg_delete(HKEY_CURRENT_USER, &list(e), id));
     if let Some(line) = line {
         let set = |key: &str, name: &str, text: &str| drop(util::reg_set_text(HKEY_CURRENT_USER, key, name, text));
         set(&root, "", kind);
         set(&format!(r"{root}\Application"), "ApplicationName", own(name));
         set(&format!(r"{root}\DefaultIcon"), "", icon);
-        lists.for_each(|l| set(&l, id, ""));
         set(&command, "", &line);
+        for e in exts {
+            let before = opener(e);
+            set(&list(e), id, "");
+            if before.is_some() && opener(e) != before {
+                util::reg_delete(HKEY_CURRENT_USER, &list(e), id);
+            }
+        }
+        set(&root, CAREFUL, "");
     } else {
-        lists.for_each(|l| util::reg_delete(HKEY_CURRENT_USER, &l, id));
         util::reg_delete_tree(HKEY_CURRENT_USER, &root);
     }
     use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+}
+
+/// Under our key: every type was looked at, and those are left out where being on the list changes what opens them.
+const CAREFUL: &str = "Careful";
+
+/// The command line that opens files of this type, unless Windows would ask.
+fn opener(ext: &str) -> Option<String> {
+    use windows::{core::{HSTRING, PCWSTR, PWSTR}, Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_COMMAND}};
+    let mut buf = [0u16; 1024];
+    let mut n = buf.len() as u32;
+    unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_COMMAND, &HSTRING::from(format!(".{ext}")), PCWSTR::null(), Some(PWSTR(buf.as_mut_ptr())), &mut n).ok().ok()? };
+    let line = String::from_utf16_lossy(&buf[..(n as usize).saturating_sub(1).min(buf.len())]);
+    (!line.to_ascii_lowercase().contains("openwith.exe")).then_some(line)
 }
 
 fn start(args: &str) -> bool {
@@ -414,6 +435,28 @@ mod tests {
         assert_eq!((command(), util::reg_text(HKEY_CURRENT_USER, &list, id)), (None, None));
         assert_eq!(util::reg_text(HKEY_CURRENT_USER, &list, "Other.Viewer").as_deref(), Some(""));
         util::reg_delete_tree(HKEY_CURRENT_USER, &format!(r"Software\Classes\.{ext}"));
+    }
+    #[test]
+    fn what_opened_a_file_still_does() {
+        let me = std::process::id();
+        let id = &*format!("SmoothDesktop.Careful{me}").leak();
+        let (ext, old) = (format!("smoothcareful{me}"), format!("SmoothOld{me}"));
+        let key = |s: &str| format!(r"Software\Classes\{s}");
+        let set = |k: &str, name: &str, text: &str| util::reg_set_text(HKEY_CURRENT_USER, k, name, text).unwrap();
+        set(&key(&format!(r"{old}\shell\open\command")), "", "old.exe \"%1\"");
+        set(&key(&format!(".{ext}")), "", &old);
+        let list = key(&format!(r".{ext}\OpenWithProgids"));
+        // as the first version left it
+        set(&list, id, "");
+        set(&key(&format!(r"{id}\shell\open\command")), "", "a.exe \"%1\"");
+        offer_kind(&Kind(id, "Test", "", "Test"), Some("a.exe \"%1\"".into()), &[&ext]);
+        let after = opener(&ext);
+        let careful = util::reg_text(HKEY_CURRENT_USER, &key(id), CAREFUL);
+        offer_kind(&Kind(id, "Test", "", "Test"), None, &[&ext]);
+        for k in [format!(".{ext}"), old] {
+            util::reg_delete_tree(HKEY_CURRENT_USER, &key(&k));
+        }
+        assert_eq!((after.as_deref(), careful.as_deref()), (Some("old.exe \"%1\""), Some("")));
     }
     #[test]
     fn folders_come_back() {
