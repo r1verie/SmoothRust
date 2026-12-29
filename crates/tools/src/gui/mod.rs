@@ -129,6 +129,9 @@ pub fn run(main: HWND, keys: &[(bool, u16, usize)]) {
                     continue;
                 }
             }
+            if m.message == WM_KEYDOWN && m.wParam == VK_TAB as usize && !ctrl && focus::next_control(main, m.hwnd) {
+                continue;
+            }
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
@@ -200,15 +203,29 @@ pub fn show_menu(h: HWND, menu: HMENU, ids: &[usize], at: POINT, button: Option<
 
 
 mod dialogs;
+mod focus;
 pub use dialogs::*;
+pub use focus::keep_focus;
 
 pub const MAIN: u32 = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 
 /// How theme paints a push button.
 pub const KIND_TAB: usize = 1;
-pub const KIND_FLAT: usize = 2;
+pub const KIND_FLAT: usize = 2; // with "wr-active" it is the chosen one of several
 pub const KIND_FLAT_STRIP: usize = 3; // flat, on the darker tab strip
 pub const KIND_ACCENT: usize = 4;
+
+/// The title bar of the window is ours, over a strip of tabs or right above the rest. It is part of the client area: caption::height.
+pub fn own_title(h: HWND, tabs: bool) {
+    unsafe { SetPropW(h, w(if tabs { "wr-strip" } else { "wr-title" }).as_ptr(), 1 as HANDLE) };
+}
+
+pub fn set_active(button: HWND, on: bool) {
+    unsafe {
+        SetPropW(button, w("wr-active").as_ptr(), on as usize as HANDLE);
+        InvalidateRect(button, null(), 0);
+    }
+}
 
 pub fn set_kind(button: HWND, kind: usize) {
     unsafe { SetPropW(button, w("wr-kind").as_ptr(), kind as HANDLE) };

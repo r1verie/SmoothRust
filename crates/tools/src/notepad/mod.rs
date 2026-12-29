@@ -17,6 +17,8 @@ mod state;
 mod tabs;
 mod wrap;
 
+pub(crate) use codec::write_atomic;
+
 use actions::proc;
 use session::{enabled as session_enabled, restore_session};
 use state::{DOCS, OWNS_SESSION, RESTORING, titles};

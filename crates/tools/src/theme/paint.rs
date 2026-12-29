@@ -43,7 +43,7 @@ pub(super) fn draw_button(c: &NMCUSTOMDRAW) -> Option<LRESULT> {
         KIND_FLAT | KIND_FLAT_STRIP => {
             let base = if kind == KIND_FLAT_STRIP { strip() } else { p.bg };
             fill(c.hdc, &c.rc, base);
-            let t = if pressed { 1.0 } else { level };
+            let t = if pressed || active { 1.0 } else { level };
             if t > 0.0 {
                 draw::round(c.hdc, &c.rc, radius, mix(base, p.hover, t), None);
             }

@@ -91,6 +91,9 @@ zooms, <kbd>F11</kbd> fills the screen and <kbd>F5</kbd> starts a slide show. A 
 **Smooth Notepad** opens plain texts from the file manager, one tab for each. What you have not saved is still there the next time, and it asks before it
 overwrites a file that another program has changed. Find and replace, line ends, encodings, zoom and printing are in its menus. It has a switch, too.
 
+**Smooth Calculator** is standard, scientific and for programmers, and converts units: <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>4</kbd>. A double click on a line of the
+history goes on with its result.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files and pictures. Type to search, and <kbd>Enter</kbd> puts it right where you were typing.
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder.
 

@@ -16,8 +16,8 @@ fn main() {
             r.set_icon_with_id(&format!("res/{part}/c{look}.ico"), &(id + look).to_string());
         }
     }
-    // The map of a drive (3), the picture viewer (4) and the text editor (5) have them for the dark and the light look, which are the ones we have.
-    for (part, id) in [("disk", 320), ("photos", 420), ("notes", 520)] {
+    // The map of a drive (3), the picture viewer (4), the text editor (5) and the calculator (6) have them for the dark and the light look, which are the ones we have.
+    for (part, id) in [("disk", 320), ("photos", 420), ("notes", 520), ("calc", 620)] {
         for look in 0..2 {
             r.set_icon_with_id(&format!("res/{part}/c{look}.ico"), &(id + look).to_string());
         }

@@ -4,12 +4,36 @@ use std::cell::Cell;
 use std::ptr::null_mut;
 use windows_sys::Win32::{
     Foundation::*,
+    System::{DataExchange::*, Memory::*},
     UI::{
         Controls::{Dialogs::*, EM_SETLIMITTEXT, EM_SETSEL},
         Input::KeyboardAndMouse::{EnableWindow, SetFocus},
         WindowsAndMessaging::*,
     },
 };
+
+/// Puts `text` on the clipboard.
+pub fn copy_text(h: HWND, text: &str) {
+    const CF_UNICODETEXT: u32 = 13;
+    let text = w(text);
+    unsafe {
+        if OpenClipboard(h) == 0 {
+            return;
+        }
+        EmptyClipboard();
+        let block = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2);
+        let to = GlobalLock(block);
+        if !to.is_null() {
+            std::ptr::copy_nonoverlapping(text.as_ptr(), to.cast(), text.len());
+            GlobalUnlock(block);
+        }
+        // the clipboard owns the block from here on
+        if to.is_null() || SetClipboardData(CF_UNICODETEXT, block).is_null() {
+            GlobalFree(block);
+        }
+        CloseClipboard();
+    }
+}
 
 // ---- dialogs ----
 fn file_dialog(owner: HWND, save: bool, initial: &str, filter: &str) -> Option<std::path::PathBuf> {

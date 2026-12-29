@@ -140,7 +140,7 @@ fn apply(main: HWND) {
         for (attr, value) in [(20, dark as u32), (35, bar), (36, p.text)] {
             DwmSetWindowAttribute(main, attr, (&value as *const u32).cast(), 4);
         }
-        if has_strip(main) {
+        if has_strip(main) || has(main, "wr-title") {
             caption::dress(main, bar, p.text);
             style::menus();
         }
@@ -151,7 +151,11 @@ fn apply(main: HWND) {
 
 /// The main window, with the strip of tabs under a title bar of ours.
 fn has_strip(h: HWND) -> bool {
-    !unsafe { GetPropW(h, w("wr-strip").as_ptr()) }.is_null()
+    has(h, "wr-strip")
+}
+
+fn has(h: HWND, prop: &str) -> bool {
+    !unsafe { GetPropW(h, w(prop).as_ptr()) }.is_null()
 }
 
 fn restyle(main: HWND) {
@@ -192,6 +196,7 @@ unsafe extern "system" fn window_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
             WM_ERASEBKGND => {
                 let mut r: RECT = std::mem::zeroed();
                 GetClientRect(h, &mut r);
+                r.top = caption::height(h); // that paints itself
                 FillRect(wp as HDC, &r, brush());
                 return 1;
             }
