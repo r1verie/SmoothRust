@@ -234,6 +234,8 @@ pub struct App {
     charger: Option<bool>,
     /// There while minimized programs are kept quiet.
     calm: Option<winrust_common::calm::Quiet>,
+    /// There while the names of all files are kept for the search.
+    names: Option<winrust_common::names::Names>,
     gpu_watched: bool,
     /// How many times in a row the screens could not be set up.
     failed: u32,
@@ -357,6 +359,7 @@ impl App {
             gpu_said: None,
             charger: None,
             calm: None,
+            names: None,
             gpu_watched: false,
             failed: 0,
             tray_click: None,
@@ -398,6 +401,7 @@ impl App {
         a.power();
         a.auto_rate();
         a.calm();
+        a.names();
         // At sign-in the other programs are still starting. Later, whoever opened one on battery wants it.
         if wins::signed_in_for().is_some_and(|s| s < 180) {
             a.after(Tick::Charger, 45_000);
@@ -1788,6 +1792,16 @@ impl App {
             self.calm = on.then(|| winrust_common::calm::Quiet::start(audio::sounding)).flatten();
         }
     }
+    /// The names of all files, if the search should know them. Without that they are not left lying about either.
+    fn names(&mut self) {
+        let on = self.st.cfg.search.files && self.st.cfg.search.everywhere && !self.run.trial && !self.run.hands_off;
+        if on != self.names.is_some() {
+            self.names = on.then(|| winrust_common::names::Names::start(&os::stats::fixed(), &util::data_dir())).flatten();
+            if !on {
+                winrust_common::names::forget(&util::data_dir());
+            }
+        }
+    }
     /// Chosen programs close when the charger goes and come back with it. One that is opened on battery stays.
     fn charger(&mut self) {
         let Some(b) = self.st.battery.filter(|_| !self.run.trial && !self.run.hands_off) else { return };
@@ -1947,7 +1961,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
-                if self.st.cfg.search.files {
+                if self.st.cfg.search.files && self.names.is_none() {
                     smooth_platform::files::warm();
                 }
                 self.st.drafts.insert(Field::Search, TextBox::default());
@@ -1963,7 +1977,7 @@ impl App {
                 }
             }
             What::Find => {
-                if self.st.cfg.search.files {
+                if self.st.cfg.search.files && self.names.is_none() {
                     smooth_platform::files::warm();
                 }
                 self.st.drafts.insert(Field::Search, TextBox::default());
@@ -2428,6 +2442,9 @@ impl App {
         if was.rates != now.rates {
             let _ = self.to.rates.send(os::refresh::Cmd::Forget);
             self.auto_rate();
+        }
+        if was.search != now.search {
+            self.names();
         }
         if was.unplugged.quiet != now.unplugged.quiet {
             self.calm();

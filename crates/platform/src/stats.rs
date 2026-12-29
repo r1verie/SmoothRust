@@ -201,7 +201,7 @@ fn drive_times(n: u32) -> Option<(i64, i64)> {
 }
 
 /// The letters of the disks that are built in, or behave like it.
-pub(crate) fn fixed() -> Vec<char> {
+pub fn fixed() -> Vec<char> {
     const FIXED: u32 = 3;
     let mask = unsafe { GetLogicalDrives() };
     let letters = (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);

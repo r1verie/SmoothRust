@@ -248,6 +248,8 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
+    /// The names of all files on the drives of this PC are kept in memory, instead of asking Windows for them.
+    pub everywhere: bool,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
@@ -391,7 +393,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, everywhere: false, recent: true, all_apps: true }
     }
 }
 impl Default for Alerts {
@@ -523,6 +525,7 @@ mod tests {
         c.bar.order.push(Island::ShowDesktop);
         c.bar.order.push(Island::Gpu);
         c.unplugged = Unplugged { close: true, apps: vec!["C:/R/R.exe".into()], quiet: QuietApps::Battery };
+        c.search.everywhere = true;
         (c.alerts.gpu, c.rates) = (true, Rates { auto: true, battery: 120, plugged: 240 });
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }

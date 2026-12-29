@@ -115,6 +115,10 @@ fn walk(root: &Path, out: &mut impl Write) -> std::io::Result<()> {
     }
     Ok(())
 }
+/// The same for a name in lower case that is known to have every word. What nobody looks for is no answer.
+pub fn answers(name: &str, words: &[String]) -> Option<u8> {
+    (!junk(name)).then(|| rank(name, &words.join(" "), words))
+}
 /// How well a name answers: the whole of it, its beginning, the beginnings of its words, or somewhere inside.
 fn rank(name: &str, query: &str, words: &[String]) -> u8 {
     let stem = name.rsplit_once('.').map_or(name, |n| n.0);
@@ -185,7 +189,7 @@ pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
 /// What programs keep for themselves, and shortcuts to apps, which are found as apps.
 const OF_NO_USE: [&str; 2] = [r"\AppData\", r"\Start Menu\"];
 
-fn home() -> Option<String> {
+pub fn home() -> Option<String> {
     std::env::var("USERPROFILE").ok().filter(|h| !h.is_empty())
 }
 /// The question to the index: every word somewhere in the name.
@@ -242,5 +246,7 @@ mod tests {
         let found: Vec<_> = pick(list.as_bytes(), "4OZ", 8).into_iter().map(|h| h.path).collect();
         assert_eq!(found, ["C:\\a\\4oz.wav", "C:\\a\\my 4oz take.wav", "C:\\a\\7fri4oz.bin"]);
         assert!(junk("x4oz.o") && !junk("4oz.wav"));
+        let two = ["my".to_string(), "take".to_string()];
+        assert_eq!(["my take.wav", "4oz take my.wav", "mytake.wav", "my take.tmp"].map(|n| answers(n, &two)), [Some(0), Some(2), Some(3), None]);
     }
 }

@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
+use winrust_common::names;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -333,6 +334,15 @@ pub fn files(link: &Link, query: String) {
             let hits = os::files::at(&path, MAX);
             if current() {
                 link.send(Msg::Files(query, hits));
+            }
+            return;
+        }
+        // With the names of all files at hand there is nobody else to ask.
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        if let Some(found) = names::find(&query, &os::files::home().unwrap_or_default(), MAX, |n| os::files::answers(n, &words)) {
+            if current() {
+                let hit = |f: names::Found| os::files::Hit { name: f.path.rsplit('\\').next().unwrap_or_default().into(), path: f.path, folder: f.folder };
+                link.send(Msg::Files(query, found.into_iter().map(hit).collect()));
             }
             return;
         }
