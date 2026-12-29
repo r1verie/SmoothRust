@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::Island;
 use smooth_core::date::Date;
-use smooth_core::i18n::{capital, span, tr, weekday, weekday_short};
+use smooth_core::i18n::{capital, span, own, tr, weekday, weekday_short};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
@@ -30,6 +30,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Gpu => (360.0, PAD * 2.0 + 30.0 + 86.0 + 12.0 + 50.0),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -136,6 +137,28 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+        }
+        Island::Gpu => {
+            title(ui, &mut a, own("Graphics card"), st.gpu.as_ref().map_or("", |g| &g.name));
+            let r = a.cut_top(86.0);
+            a.cut_top(12.0);
+            ui.card(r);
+            ui.p.circle(r.x + 24.0, r.y + 28.0, 6.0, gpu_color(st, &c));
+            let q = rect(r.x + 44.0, r.y, r.w - 58.0, r.h);
+            let since = st.clock(smooth_core::date::minutes(st.gpu_since));
+            let state = match &st.gpu {
+                Some(g) if g.awake => own("Awake since {}").replace("{}", &since),
+                Some(_) => own("Asleep since {}").replace("{}", &since),
+                None => own("No NVIDIA card found").to_string(),
+            };
+            ui.text(&state, rect(q.x, q.y + 16.0, q.w, 24.0), 16.0, 600, c.text);
+            let woke = own("Woke up {}× while this was running").replace("{}", &st.gpu_wakes.to_string());
+            ui.text(&woke, rect(q.x, q.y + 46.0, q.w, 20.0), 12.5, 400, c.dim);
+            let r = a.cut_top(50.0);
+            let label = own("Tell me when it wakes on battery");
+            ui.card(r);
+            ui.toggle(r, 14.0, 16.0, st.cfg.alerts.gpu, label, Act::Set(std::rc::Rc::new(|c| c.alerts.gpu ^= true)));
+            ui.text(label, rect(r.x + 14.0, r.y, r.w - 80.0, r.h), 13.0, 400, c.text);
         }
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),

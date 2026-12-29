@@ -222,7 +222,7 @@ fn built_in(t: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> bool {
     [DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED].contains(&t)
 }
 /// The names (`\\.\DISPLAY1`) of the screens in use that are built in. `None` when Windows does not say.
-fn built_in_names() -> Option<Vec<String>> {
+pub(crate) fn built_in_names() -> Option<Vec<String>> {
     unsafe {
         let (mut np, mut nm) = (0, 0);
         GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).ok().ok()?;

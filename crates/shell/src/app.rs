@@ -13,7 +13,7 @@ use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Theme};
 use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{own, tr};
 use smooth_core::release::{Memory, Release, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store;
@@ -105,6 +105,8 @@ const STAYS: Duration = Duration::from_millis(1500);
 const LOOK: u64 = 6 * 3600 * 1000;
 /// Whoever has not touched anything for so many seconds is away.
 const AWAY: u32 = 120;
+/// The card may wake every minute. Nobody wants to hear that every minute.
+const GPU_AGAIN: Duration = Duration::from_secs(300);
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -135,6 +137,8 @@ pub struct Services {
     pub notes: Option<Sender<notify::Cmd>>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
+    pub rates: Sender<os::refresh::Cmd>,
+    pub gpu: Sender<bool>,
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
     pub loader: Loader,
@@ -220,6 +224,9 @@ pub struct App {
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
+    /// When the pill last told that the card woke up.
+    gpu_said: Option<Instant>,
+    gpu_watched: bool,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
@@ -289,6 +296,8 @@ impl App {
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes), file("dismissed.txt"))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
+            rates: os::refresh::start(link.post(Msg::Rates)),
+            gpu: os::gpu::start(link.post(Msg::Gpu)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
@@ -337,6 +346,8 @@ impl App {
             heard: Heard::default(),
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
+            gpu_said: None,
+            gpu_watched: false,
             failed: 0,
             tray_click: None,
             starting: vec![],
@@ -371,9 +382,11 @@ impl App {
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
+        os::wallpaper::watch(a.link.post(|()| Msg::OtherWallpaper));
         a.refresh_apps();
         a.wallpaper();
         a.power();
+        a.auto_rate();
         let now = Instant::now();
         // Starting takes more memory than running.
         a.after(Tick::Trim, 30_000);
@@ -537,6 +550,12 @@ impl App {
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+        }
+        let unplugged = self.st.battery.is_some_and(|b| !b.plugged);
+        let gpu = widget == Some(Island::Gpu) || bar && self.st.cfg.bar.order.contains(&Island::Gpu) || self.visible && !self.game && unplugged && self.st.cfg.alerts.gpu;
+        if gpu != self.gpu_watched {
+            self.gpu_watched = gpu;
+            let _ = self.to.gpu.send(gpu);
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -730,7 +749,11 @@ impl App {
             }
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
-            Tick::Display => self.rebuild(),
+            Tick::Display => {
+                self.rebuild();
+                self.auto_rate();
+                let _ = self.to.rates.send(os::refresh::Cmd::Look);
+            }
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
@@ -821,6 +844,7 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::Refresh);
                 self.power();
                 self.refresh_power();
+                self.auto_rate();
             }
             Ev::Visible(on) => {
                 self.screen_time();
@@ -830,6 +854,7 @@ impl App {
             Ev::Power => {
                 if self.power() {
                     self.refresh_power();
+                    self.auto_rate();
                 }
             }
             Ev::Explorer => {
@@ -917,7 +942,7 @@ impl App {
     /// Let the icon of an app feel something, wherever it can be seen.
     pub fn poke(&mut self, id: &str, p: Poke) {
         for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
-            let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
+            let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| if matches!(s.what, What::Island(_)) { s.page.poke(cx, id, p) } else { Ok(()) });
         }
     }
     /// The icon hops until the app has a new window, or it takes too long.
@@ -1013,6 +1038,13 @@ impl App {
                     self.dirty |= topic::POWER;
                 }
             }
+            Msg::Rates(v) => {
+                if st.rates != v {
+                    st.rates = v;
+                    self.dirty |= topic::POWER;
+                }
+            }
+            Msg::Gpu(g) => self.gpu(g),
             Msg::InUse(v) => {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
@@ -1196,6 +1228,7 @@ impl App {
                 }
                 self.dirty |= topic::WALL;
             }
+            Msg::OtherWallpaper => self.wallpaper(),
             Msg::Wallpapers(v) => {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
@@ -1701,6 +1734,25 @@ impl App {
         }
         power_source_changed(before, b)
     }
+    /// The refresh rate of the laptop's own screen follows the charger, if it should.
+    fn auto_rate(&mut self) {
+        let r = &self.st.cfg.rates;
+        if let Some(b) = self.st.battery.filter(|_| r.auto && !self.run.hands_off) {
+            let _ = self.to.rates.send(os::refresh::Cmd::Auto { plugged: b.plugged, battery: r.battery, mains: r.plugged });
+        }
+    }
+    fn gpu(&mut self, g: Option<os::gpu::Gpu>) {
+        let was = std::mem::replace(&mut self.st.gpu, g);
+        self.st.gpu_since = util::local_now();
+        self.dirty |= topic::POWER;
+        let Some(name) = self.st.gpu.as_ref().filter(|g| g.awake && was.is_some_and(|w| !w.awake)).map(|g| g.name.clone()) else { return };
+        self.st.gpu_wakes += 1;
+        let battery = self.st.battery.is_some_and(|b| !b.plugged);
+        if self.st.cfg.alerts.gpu && battery && !self.quiet() && self.gpu_said.is_none_or(|t| t.elapsed() > GPU_AGAIN) {
+            self.gpu_said = Some(Instant::now());
+            self.say(&own("{} woke up").replace("{}", &name), own("It uses the battery until it sleeps again"));
+        }
+    }
     fn refresh_power(&mut self) {
         let _ = self.to.power.send(power::Pick::Refresh);
         let _ = self.to.light.send(power::Cmd::Refresh);
@@ -1751,13 +1803,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start if self.st.cfg.bar.floating_panels || self.st.cfg.bar.start_at_icon => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !crate::overlay::floats(&self.st, &what) {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1858,6 +1910,7 @@ impl App {
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
+                let _ = self.to.rates.send(os::refresh::Cmd::Look);
                 match q {
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
@@ -2192,6 +2245,7 @@ impl App {
         let asked = std::mem::take(&mut self.asked);
         let own = Version::own();
         self.st.update = match a {
+            Answer::Newest(r) if smooth_core::release::PERSONAL && r.version > own => Stage::Upstream(r.version),
             Answer::Newest(r) if self.memory.wants(own, &r) || asked && r.version > own => {
                 crate::update::fetch(&self.link, r.clone());
                 Stage::Fetching(self.release.insert(r).version)
@@ -2301,6 +2355,10 @@ impl App {
         if now.general.updates && !was.general.updates {
             self.later(Tick::Update, 0);
             self.after(Tick::Swap, 0);
+        }
+        if was.rates != now.rates {
+            let _ = self.to.rates.send(os::refresh::Cmd::Forget);
+            self.auto_rate();
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);

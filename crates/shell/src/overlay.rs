@@ -51,16 +51,22 @@ fn narrow(s: Shape, part: f32) -> Shape {
 }
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
+    if floats(st, w) {
         None
     } else {
-        panel_owner(w)
+        panel_owner(st, w)
     }
+}
+/// Whether a panel that could grow out of the bar opens above its button instead.
+pub fn floats(st: &State, w: &What) -> bool {
+    st.cfg.bar.floating_panels && panel_owner(st, w).is_some()
 }
 
 /// The island that normally expands, even when the panel is set to float.
-pub fn panel_owner(w: &What) -> Option<Island> {
+pub fn panel_owner(st: &State, w: &What) -> Option<Island> {
     match w {
+        // The apps turn into Start, which has its button among them.
+        What::Start if st.cfg.bar.start_at_icon => Some(Island::Apps),
         What::Home | What::Start | What::Code | What::Clips | What::Shot => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => None,
@@ -446,7 +452,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if floats(st, w) => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -978,6 +984,7 @@ mod tests {
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
+        st.cfg.bar.start_at_icon = false;
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot] {
@@ -986,6 +993,21 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
+    }
+    #[test]
+    fn start_grows_out_of_the_apps() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        for (at_icon, owner) in [(true, Island::Apps), (false, Island::Pill)] {
+            st.cfg.bar.start_at_icon = at_icon;
+            assert_eq!(grows_from(&st, &What::Start), Some(owner));
+            for what in [What::Home, What::Clips, What::Code, What::Shot] {
+                assert_eq!(grows_from(&st, &what), Some(Island::Pill));
+            }
+        }
+        st.cfg.bar.start_at_icon = true;
+        st.cfg.bar.floating_panels = true;
+        assert!(floats(&st, &What::Start) && grows_from(&st, &What::Start).is_none());
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

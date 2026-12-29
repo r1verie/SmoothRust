@@ -8,7 +8,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::i18n::{plural, span, own, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -97,6 +97,7 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
+        Island::Gpu => gpu_state(st).into(),
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         _ => String::new(),
     }
@@ -143,6 +144,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
+        Island::Gpu => Some((own("Graphics card").into(), Act::Toggle(What::Widget(i)))),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
@@ -165,6 +167,22 @@ pub fn load_color(c: &Palette, v: f32) -> Color {
 }
 pub fn speed(v: f64) -> String {
     format!("{}{}", bytes(v as u64), tr("/s"))
+}
+
+pub fn gpu_state(st: &State) -> &'static str {
+    match &st.gpu {
+        Some(g) if g.awake => own("awake"),
+        Some(_) => own("asleep"),
+        None => own("not found"),
+    }
+}
+/// Awake is fine on mains and costs hours on battery.
+pub fn gpu_color(st: &State, c: &Palette) -> Color {
+    match &st.gpu {
+        Some(g) if g.awake && st.battery.is_some_and(|b| !b.plugged) => c.warn,
+        Some(g) if g.awake => c.good,
+        _ => c.faint,
+    }
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -371,6 +389,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
             }
+        }
+        Island::Gpu => {
+            let light = gpu_color(st, &c);
+            f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 4.5, light));
+            f.gap(8.0);
+            f.text(st.gpu.as_ref().map_or("GPU", |g| &g.name), 13.0, 600, c.text);
+            f.gap(6.0);
+            f.sized(gpu_state(st), own("asleep"), 12.5, 400, c.dim);
         }
         Island::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);

@@ -2,7 +2,7 @@
 use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{own, tr};
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
 use std::rc::Rc;
@@ -41,6 +41,10 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     s.tip = Some(tip);
     ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
 }
+/// Only where there is something to choose.
+fn rates(st: &State, ctx: Ctx) -> Option<&smooth_platform::refresh::Rates> {
+    st.rates.iter().find(|r| r.monitor == ctx.monitor && r.all.len() > 1)
+}
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
 }
@@ -66,7 +70,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
-        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + if rates(st, ctx).is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + if st.battery.is_some() { 50.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -348,6 +352,23 @@ fn power(ui: &mut Ui, mut a: Rect) {
         let items: Vec<_> = [Mode::Efficiency, Mode::Balanced, Mode::Performance].into_iter().map(|x| (mode_name(x).to_string(), x == m, Act::Mode(x))).collect();
         ui.segments(a.cut_top(40.0), &items);
         a.cut_top(12.0);
+    }
+    if let Some(r) = rates(st, ui.ctx) {
+        ui.text(own("Refresh rate of this screen (Hz)"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        let items: Vec<_> = r.all.iter().map(|hz| (hz.to_string(), *hz == r.now, Act::Rate(r.monitor, *hz))).collect();
+        ui.segments(a.cut_top(40.0), &items);
+        a.cut_top(12.0);
+    }
+    if st.battery.is_some() {
+        let r = a.cut_top(50.0);
+        a.cut_top(12.0);
+        ui.card(r);
+        let label = own("Laptop screen follows the charger");
+        ui.toggle(r, 14.0, 16.0, st.cfg.rates.auto, label, Act::Set(Rc::new(|c| c.rates.auto ^= true)));
+        let name = |hz: u32| if hz == 0 { own("highest").to_string() } else { format!("{hz} Hz") };
+        let sub = own("{} on battery").replace("{}", &name(st.cfg.rates.battery)) + ", " + &own("{} plugged in").replace("{}", &name(st.cfg.rates.plugged));
+        ui.text(label, rect(r.x + 14.0, r.y + 6.0, r.w - 80.0, 20.0), 13.0, 400, c.text);
+        ui.text(&sub, rect(r.x + 14.0, r.y + 25.0, r.w - 80.0, 18.0), 12.0, 400, c.faint);
     }
     ui.text(tr("Plan"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
     for p in &st.plans {

@@ -83,6 +83,8 @@ pub enum Island {
     Cpu,
     Disk,
     Network,
+    /// Whether the NVIDIA card is awake.
+    Gpu,
     Github,
     ScreenTime,
     Wallpaper,
@@ -99,6 +101,7 @@ impl Island {
         Island::Cpu,
         Island::Disk,
         Island::Network,
+        Island::Gpu,
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
@@ -123,6 +126,7 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub feeds: Feeds,
+    pub rates: Rates,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -180,6 +184,8 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// Start grows out of the apps, where its button is, and not out of the pill.
+    pub start_at_icon: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -257,6 +263,18 @@ pub struct Alerts {
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
+    /// Say so when the NVIDIA card wakes up on battery.
+    pub gpu: bool,
+}
+
+/// Refresh rates of the laptop's own screen, in Hz; 0 is the highest it has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rates {
+    /// Change it when the charger comes or goes.
+    pub auto: bool,
+    pub battery: u32,
+    pub plugged: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -320,6 +338,7 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            start_at_icon: true,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
@@ -352,7 +371,12 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![], gpu: false }
+    }
+}
+impl Default for Rates {
+    fn default() -> Self {
+        Self { auto: false, battery: 60, plugged: 0 }
     }
 }
 impl Default for Games {
@@ -400,6 +424,7 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
+            rates: section(&t, "rates"),
         };
         c.repair();
         c
@@ -465,6 +490,8 @@ mod tests {
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
+        c.bar.order.push(Island::Gpu);
+        (c.alerts.gpu, c.rates) = (true, Rates { auto: true, battery: 120, plugged: 240 });
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 

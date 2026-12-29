@@ -291,6 +291,10 @@ pub fn decimal_comma() -> bool {
     current().head().decimal_comma
 }
 
+/// Texts of what only this copy has; see `release::PERSONAL`. They are in English, whatever the language is.
+pub fn own(s: &str) -> &str {
+    s
+}
 pub fn tr(en: &'static str) -> &'static str {
     current().texts().one.get(en).copied().unwrap_or(en)
 }

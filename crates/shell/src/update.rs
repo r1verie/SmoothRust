@@ -3,7 +3,7 @@
 //! the new one: if it does not start, everything goes back to how it was.
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{own, tr};
 use smooth_core::release::{self, Memory, Release, Version, LARGEST, REPO};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
@@ -29,6 +29,8 @@ pub enum Stage {
     Idle,
     Looking,
     Newest,
+    /// There is a newer release, which this copy leaves alone; see `release::PERSONAL`.
+    Upstream(Version),
     Silence,
     Fetching(Version),
     /// It lies next to the program, checked and tried.
@@ -46,6 +48,7 @@ impl Stage {
             Stage::Idle | Stage::Swapping => String::new(),
             Stage::Looking => tr("Looking for a new version").into(),
             Stage::Newest => tr("This is the newest version").into(),
+            Stage::Upstream(v) => own("Version {} is out. Your own build is not replaced").replace("{}", &v.to_string()),
             Stage::Silence => tr("GitHub does not answer").into(),
             Stage::Fetching(v) => tr("Version {} is on its way").replace("{}", &v.to_string()),
             Stage::Ready(v) if auto => tr("Version {} takes over once you are away").replace("{}", &v.to_string()),

@@ -211,6 +211,8 @@ pub enum Act {
     MuteApp(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
+    /// A screen and its new refresh rate.
+    Rate(isize, u32),
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
@@ -361,6 +363,11 @@ pub struct State {
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
+    pub rates: Vec<os::refresh::Rates>,
+    pub gpu: Option<os::gpu::Gpu>,
+    /// Local time at which it was first seen as it is, and how often it was seen waking up.
+    pub gpu_since: i64,
+    pub gpu_wakes: u32,
     pub in_use: os::privacy::InUse,
 
     pub stats: os::stats::Stats,
@@ -459,6 +466,10 @@ impl State {
             screens: vec![],
             mode: None,
             plans: vec![],
+            rates: vec![],
+            gpu: None,
+            gpu_since: now,
+            gpu_wakes: 0,
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),

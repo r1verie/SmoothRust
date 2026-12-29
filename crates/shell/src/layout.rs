@@ -53,6 +53,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
         let hold = match at.cmp(&mid) {
+            // Start stays where its button is, at the left of the apps.
+            _ if i == Island::Apps => 0.0,
             Ordering::Less => 1.0,
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
@@ -125,6 +127,19 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn start_keeps_the_left_edge_of_the_apps() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let left = |v: &[(Island, Rect)]| v.iter().find(|p| p.0 == Island::Apps).unwrap().1.x;
+        for order in [vec![Island::Status, Island::Pill, Island::Apps], vec![Island::Apps, Island::Pill, Island::Status]] {
+            st.cfg.bar.order = order;
+            let before = islands(&st, &sh, &mut ctx, None);
+            let open = islands(&st, &sh, &mut ctx, Some((Island::Apps, (560.0, 610.0))));
+            assert_eq!(left(&before).round(), left(&open));
+            assert_eq!((before.len(), open.len()), (3, 3));
+        }
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {

@@ -139,6 +139,36 @@ fn main() {
                 println!("{} choices", wallpaper::choices(60).len());
             }
             "web" => println!("{:?}", web::get("https://api.open-meteo.com/v1/forecast?latitude=52&longitude=21&current=temperature_2m").map(|t| t.len())),
+            // GPU_MS: how long between two looks. The times of the changes must not depend on it, or looking wakes the card.
+            // The files are in the variable WALLS, with ; in between.
+            "walls" => {
+                for f in std::env::var("WALLS").unwrap_or_default().split(';') {
+                    let p = smooth_platform::wallpaper::pixels(&smooth_platform::wallpaper::Picture::File(f.into()), 320, 180);
+                    println!("{f}: {:?}", smooth_core::color::accent(&p.rgba()).map(|c| [c.r, c.g, c.b].map(|v| (v * 255.0) as u8)));
+                }
+            }
+            "gpu" => {
+                let ms = std::env::var("GPU_MS").ok().and_then(|n| n.parse().ok()).unwrap_or(1000);
+                let card = gpu::Card::find().expect("no NVIDIA card");
+                let (mut was, mut wakes, mut looks, mut cost) = (None, 0, 0, std::time::Duration::ZERO);
+                while t.elapsed().as_secs() < 12 {
+                    let l = Instant::now();
+                    let now = card.awake();
+                    (looks, cost) = (looks + 1, cost + l.elapsed());
+                    if now != was {
+                        println!("{:>6} ms: awake {now:?}", t.elapsed().as_millis());
+                        wakes += (now == Some(true) && was.is_some()) as u32;
+                        was = now;
+                    }
+                    wait(ms);
+                }
+                println!("{} woke {wakes} times; a look takes {:?}", card.name, cost / looks);
+            }
+            "refresh" => {
+                let tx = refresh::start(show("rates"));
+                let _ = tx.send(refresh::Cmd::Look);
+                wait(1000);
+            }
             "privacy" => {
                 privacy::watch(show("in use"));
                 wait(200);

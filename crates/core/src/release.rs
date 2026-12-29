@@ -5,6 +5,8 @@ use std::fmt;
 
 /// Where releases come from.
 pub const REPO: &str = "laroping/smooth-desktop";
+/// This copy has features of its own that no release has. So it tells about new releases, but none ever takes its place.
+pub const PERSONAL: bool = true;
 /// The file of a release that is the program.
 const FILE: &str = "smooth-desktop.exe";
 /// Nothing this program has a reason to be bigger than.

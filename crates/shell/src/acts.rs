@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, panel_owner, Slot};
+use crate::overlay::{floats, grows_from, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -56,7 +56,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -346,6 +346,14 @@ impl App {
             Act::Plan(id) => {
                 self.st.plans.iter_mut().for_each(|p| p.active = p.id == id);
                 let _ = self.to.power.send(power::Pick::Plan(id));
+                self.dirty |= topic::POWER;
+            }
+
+            Act::Rate(m, hz) => {
+                if let Some(r) = self.st.rates.iter_mut().find(|r| r.monitor == m) {
+                    r.now = hz;
+                }
+                let _ = self.to.rates.send(smooth_platform::refresh::Cmd::Set(m, hz));
                 self.dirty |= topic::POWER;
             }
 

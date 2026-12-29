@@ -3,7 +3,7 @@ use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{own, tr};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -187,6 +187,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Cpu => tr("Processor"),
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
+        Island::Gpu => own("Graphics card"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
@@ -217,6 +218,14 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Replace Task Manager"), tr("Ctrl+Shift+Esc and Ctrl+Alt+Del open the built-in one"), cfg.general.own_tasks, |c| c.general.own_tasks ^= true);
             l.toggle(tr("Our menu on the desktop"), tr("A right click and Ctrl+V on the desktop work as in the built-in file manager"), cfg.general.own_desktop, |c| c.general.own_desktop ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            if st.battery.is_some() {
+                l.section(own("Refresh rate of the laptop screen"));
+                l.toggle(own("Follow the charger"), own("Changes when it is connected or removed"), cfg.rates.auto, |c| c.rates.auto ^= true);
+                if cfg.rates.auto {
+                    l.pick(tr("On battery"), "", picks!(cfg.rates.battery, rates.battery; "60 Hz" => 60, "120 Hz" => 120, own("Highest") => 0));
+                    l.pick(tr("Plugged in"), "", picks!(cfg.rates.plugged, rates.plugged; "60 Hz" => 60, "120 Hz" => 120, own("Highest") => 0));
+                }
+            }
         }
         Page::Look => {
             l.section(tr("Glass"));
@@ -253,6 +262,9 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+            if !cfg.bar.floating_panels {
+                l.toggle(own("Start opens at its icon"), own("Otherwise it opens in the middle, where the greeting is"), cfg.bar.start_at_icon, |c| c.bar.start_at_icon ^= true);
+            }
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the screen edge to bring it back"),
@@ -323,6 +335,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
+            l.toggle(own("Graphics card wakes on battery"), own("At most every five minutes"), cfg.alerts.gpu, |c| c.alerts.gpu ^= true);
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),
@@ -419,7 +432,7 @@ fn rows(l: &mut List, p: Page) {
             let ready = matches!(st.update, crate::update::Stage::Ready(_));
             let version = format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION"));
             l.button(&version, &st.update.text(cfg.general.updates), if ready { tr("Install now") } else { tr("Check now") }, Act::Update);
-            l.toggle(tr("Auto-update"), tr("New versions install themselves while you are away"), cfg.general.updates, |c| c.general.updates ^= true);
+            l.toggle(tr("Auto-update"), if smooth_core::release::PERSONAL { own("Tells you about new versions. Your own build is never replaced") } else { tr("New versions install themselves while you are away") }, cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
