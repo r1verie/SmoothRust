@@ -275,6 +275,21 @@ pub struct Unplugged {
     pub close: bool,
     /// Paths of programs.
     pub apps: Vec<String>,
+    /// Programs whose windows are all minimized get less of the processor.
+    pub quiet: QuietApps,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuietApps {
+    #[default]
+    Off,
+    Battery,
+    Always,
+}
+impl QuietApps {
+    pub fn on(self, plugged: bool) -> bool {
+        self == QuietApps::Always || self == QuietApps::Battery && !plugged
+    }
 }
 
 /// Refresh rates of the laptop's own screen, in Hz; 0 is the highest it has.
@@ -482,6 +497,11 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn minimized_apps_are_quiet_when_asked() {
+        let on = |q: QuietApps| [q.on(true), q.on(false)];
+        assert_eq!([on(QuietApps::Off), on(QuietApps::Battery), on(QuietApps::Always)], [[false, false], [false, true], [true, true]]);
+    }
+    #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
@@ -502,7 +522,7 @@ mod tests {
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         c.bar.order.push(Island::Gpu);
-        c.unplugged = Unplugged { close: true, apps: vec!["C:/R/R.exe".into()] };
+        c.unplugged = Unplugged { close: true, apps: vec!["C:/R/R.exe".into()], quiet: QuietApps::Battery };
         (c.alerts.gpu, c.rates) = (true, Rates { auto: true, battery: 120, plugged: 240 });
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }

@@ -22,6 +22,13 @@ fn main() {
                 }
                 println!("local-utc {} idle {} name set: {}", util::local_now() - util::now(), util::idle_seconds(), !util::user_name().is_empty());
             }
+            "sounding" => {
+                for _ in 0..3 {
+                    let t = Instant::now();
+                    println!("{:?} in {:?}", audio::sounding(), t.elapsed());
+                    wait(1500);
+                }
+            }
             "wins" => {
                 let l = wins::Lister::default();
                 for w in l.list() {

@@ -179,6 +179,26 @@ fn sessions(d: &IMMDevice) -> Vec<Session> {
     out
 }
 
+/// The processes that play or record something. None when Windows does not say.
+pub fn sounding() -> Option<std::collections::HashSet<u32>> {
+    // It is asked from a thread that is not one of ours.
+    thread_local!(static COM: () = unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); });
+    COM.with(|_| ());
+    unsafe {
+        let all = enumerator().ok()?.EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE).ok()?;
+        let mut out = std::collections::HashSet::new();
+        for i in 0..all.GetCount().ok()? {
+            let l = all.Item(i).ok()?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).ok()?.GetSessionEnumerator().ok()?;
+            for c in (0..l.GetCount().ok()?).filter_map(|i| l.GetSession(i).ok()) {
+                if c.GetState().is_ok_and(|s| s == AudioSessionStateActive) {
+                    out.extend(c.cast::<IAudioSessionControl2>().and_then(|c| c.GetProcessId()));
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
 /// Tracks which programs use a microphone.
 pub struct Ears {
     e: IMMDeviceEnumerator,

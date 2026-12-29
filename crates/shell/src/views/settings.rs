@@ -218,6 +218,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Replace Task Manager"), tr("Ctrl+Shift+Esc and Ctrl+Alt+Del open the built-in one"), cfg.general.own_tasks, |c| c.general.own_tasks ^= true);
             l.toggle(tr("Our menu on the desktop"), tr("A right click and Ctrl+V on the desktop work as in the built-in file manager"), cfg.general.own_desktop, |c| c.general.own_desktop ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.pick(own("Quieter minimized apps"), own("They get less processor time"), picks!(cfg.unplugged.quiet, unplugged.quiet; own("Off") => QuietApps::Off, tr("On battery") => QuietApps::Battery, own("Always") => QuietApps::Always));
             if st.battery.is_some() {
                 l.section(own("Apps on battery"));
                 l.toggle(own("Close apps when unplugged"), own("They open again when you plug in"), cfg.unplugged.close, |c| c.unplugged.close ^= true);

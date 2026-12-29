@@ -21,7 +21,7 @@ const MARK: MEMORY_PRIORITY = MEMORY_PRIORITY_MEDIUM;
 /// On top of `eco::KEEP`: file managers may be copying; what runs in a terminal is not seen as a window of its own.
 const KEEP_TOO: &[&str] = &[
     "explorer.exe", "rust-explorer.exe", "applicationframehost.exe", "windowsterminal.exe", "openconsole.exe", "conhost.exe", "cmd.exe",
-    "powershell.exe", "pwsh.exe",
+    "powershell.exe", "pwsh.exe", "smooth-desktop.exe",
 ];
 
 /// The switch file (rtaskmgr's Speed page writes it, topbar's thread acts on it).
@@ -112,9 +112,8 @@ thread_local! {
     static WAS_ON: Cell<bool> = const { Cell::new(true) };
 }
 
-fn tick(playing: fn() -> Option<HashSet<u32>>) {
-    // the Game profile sets the same things on busy programs (`eco`): one of the two at a time
-    if !auto_on() || crate::eco::game_on() {
+fn tick(playing: fn() -> Option<HashSet<u32>>, on: bool) {
+    if !on {
         if WAS_ON.replace(false) {
             wake_all();
             CALM.take();
@@ -162,6 +161,38 @@ unsafe extern "system" fn shown(_: HWINEVENTHOOK, _: u32, w: HWND, _: i32, _: i3
 
 /// Endless loop for topbar. `playing`: the processes with sound (`audio::playing`), None when that is unknown.
 pub fn auto_loop(playing: fn() -> Option<HashSet<u32>>) {
+    // the Game profile sets the same things on busy programs (`eco`): one of the two at a time
+    pump(playing, || auto_on() && !crate::eco::game_on());
+}
+
+/// The same for a bar with a switch of its own: runs until this is dropped, and then every program is at full speed again.
+pub struct Quiet(u32, Option<std::thread::JoinHandle<()>>);
+
+impl Quiet {
+    pub fn start(playing: fn() -> Option<HashSet<u32>>) -> Option<Quiet> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = std::thread::Builder::new().name("quiet apps".into()).spawn(move || unsafe {
+            let mut m: MSG = std::mem::zeroed();
+            // the thread can be sent messages only once it has looked for one
+            PeekMessageW(&mut m, null_mut(), 0, 0, PM_NOREMOVE);
+            let _ = tx.send(GetCurrentThreadId());
+            pump(playing, || true);
+            tick(playing, false);
+        });
+        Some(Quiet(rx.recv().ok()?, Some(t.ok()?)))
+    }
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        unsafe { PostThreadMessageW(self.0, WM_QUIT, 0, 0) };
+        if let Some(t) = self.1.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn pump(playing: fn() -> Option<HashSet<u32>>, on: fn() -> bool) {
     unsafe {
         for e in [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND] {
             SetWinEventHook(e, e, null_mut(), Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -170,7 +201,7 @@ pub fn auto_loop(playing: fn() -> Option<HashSet<u32>>) {
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             if m.message == WM_TIMER {
-                tick(playing);
+                tick(playing, on());
             }
             DispatchMessageW(&m); // the hooks arrive through here
         }
@@ -213,5 +244,46 @@ mod tests {
         assert_eq!(slowed, (Some(MARK), true));
         assert_eq!(woken, start);
         assert_eq!(foreign, (Some(MEMORY_PRIORITY_NORMAL), true), "not ours: left alone");
+    }
+
+    /// The whole loop, on the programs that are open right now: a minimized window goes quiet and comes back.
+    #[test]
+    #[ignore = "opens a window, and slows what is minimized for some seconds"]
+    fn a_minimized_window_goes_quiet_until_it_is_shown() {
+        use std::{os::windows::process::CommandExt, process::Command, thread::sleep, time::Duration};
+        let exe = std::env::temp_dir().join(format!("quiet-{}.exe", std::process::id()));
+        std::fs::copy(format!(r"{}\System32\WindowsPowerShell\v1.0\powershell.exe", std::env::var("SystemRoot").unwrap()), &exe).unwrap();
+        let form = "Add-Type -A System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.WindowState='Minimized'; [void]$f.ShowDialog()";
+        let mut child = Command::new(&exe).args(["-NoProfile", "-Command", form]).creation_flags(0x0800_0000).spawn().unwrap();
+        sleep(Duration::from_secs(3));
+        let h = open(child.id()).unwrap();
+        set_memory_priority(h, MEMORY_PRIORITY_NORMAL);
+        throttle(h, false);
+        let now = || (memory_priority(h), throttled(h));
+        let quiet = Quiet::start(|| Some(HashSet::new())).unwrap();
+        sleep(TICK * 2 + Duration::from_secs(1));
+        let slowed = now();
+        for (w, _) in crate::install::windows_of(&[child.id()]) {
+            unsafe { ShowWindow(w as HWND, SW_RESTORE) };
+        }
+        sleep(Duration::from_secs(1)); // less than a tick
+        let shown = now();
+        for (w, _) in crate::install::windows_of(&[child.id()]) {
+            unsafe { ShowWindow(w as HWND, SW_MINIMIZE) };
+        }
+        sleep(TICK + Duration::from_secs(1));
+        let again = now();
+        drop(quiet);
+        let t = std::time::Instant::now();
+        tick(|| Some(HashSet::new()), true);
+        eprintln!("one look takes {:?}", t.elapsed());
+        tick(|| None, false);
+        let off = now();
+        unsafe { CloseHandle(h) };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let _ = std::fs::remove_file(&exe);
+        let (calm, normal) = ((Some(MARK), true), (Some(MEMORY_PRIORITY_NORMAL), false));
+        assert_eq!([slowed, shown, again, off], [calm, normal, calm, normal]);
     }
 }

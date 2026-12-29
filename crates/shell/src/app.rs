@@ -232,6 +232,8 @@ pub struct App {
     gpu_said: Option<Instant>,
     /// Whether it was plugged in when programs were last closed or opened for it.
     charger: Option<bool>,
+    /// There while minimized programs are kept quiet.
+    calm: Option<winrust_common::calm::Quiet>,
     gpu_watched: bool,
     /// How many times in a row the screens could not be set up.
     failed: u32,
@@ -354,6 +356,7 @@ impl App {
             said: (String::new(), Instant::now()),
             gpu_said: None,
             charger: None,
+            calm: None,
             gpu_watched: false,
             failed: 0,
             tray_click: None,
@@ -394,6 +397,7 @@ impl App {
         a.wallpaper();
         a.power();
         a.auto_rate();
+        a.calm();
         // At sign-in the other programs are still starting. Later, whoever opened one on battery wants it.
         if wins::signed_in_for().is_some_and(|s| s < 180) {
             a.after(Tick::Charger, 45_000);
@@ -860,6 +864,7 @@ impl App {
                 self.power();
                 self.refresh_power();
                 self.auto_rate();
+                self.calm();
                 self.later(Tick::Charger, CHARGER);
             }
             Ev::Visible(on) => {
@@ -871,6 +876,7 @@ impl App {
                 if self.power() {
                     self.refresh_power();
                     self.auto_rate();
+                    self.calm();
                     self.later(Tick::Charger, CHARGER);
                 }
             }
@@ -1775,6 +1781,13 @@ impl App {
             let _ = self.to.rates.send(os::refresh::Cmd::Auto { plugged: b.plugged, battery: r.battery, mains: r.plugged });
         }
     }
+    /// Programs whose windows are all minimized get less of the processor, if they should. One without a battery is plugged in.
+    fn calm(&mut self) {
+        let on = self.st.cfg.unplugged.quiet.on(self.st.battery.is_none_or(|b| b.plugged)) && !self.run.trial && !self.run.hands_off;
+        if on != self.calm.is_some() {
+            self.calm = on.then(|| winrust_common::calm::Quiet::start(audio::sounding)).flatten();
+        }
+    }
     /// Chosen programs close when the charger goes and come back with it. One that is opened on battery stays.
     fn charger(&mut self) {
         let Some(b) = self.st.battery.filter(|_| !self.run.trial && !self.run.hands_off) else { return };
@@ -2416,6 +2429,9 @@ impl App {
             let _ = self.to.rates.send(os::refresh::Cmd::Forget);
             self.auto_rate();
         }
+        if was.unplugged.quiet != now.unplugged.quiet {
+            self.calm();
+        }
         if was.unplugged.close && !now.unplugged.close && !self.run.trial && !self.run.hands_off {
             jobs::plugged();
         }
@@ -2473,6 +2489,7 @@ impl App {
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        self.calm = None;
         audio::stop_listening();
         keys::stop();
         tray::stop();
