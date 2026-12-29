@@ -217,6 +217,7 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Open archives here"), tr("ZIP files open like folders. Off: in the app Windows has for them, such as WinRAR"), st.own_zip, Act::OwnZip(!st.own_zip));
             l.toggle(tr("Replace Task Manager"), tr("Ctrl+Shift+Esc and Ctrl+Alt+Del open the built-in one"), cfg.general.own_tasks, |c| c.general.own_tasks ^= true);
             l.toggle(own("Open pictures here"), own("Pictures in the file manager open in the built-in viewer"), cfg.general.own_pictures, |c| c.general.own_pictures ^= true);
+            l.toggle(own("Open texts here"), own("Plain texts in the file manager open in the built-in editor"), cfg.general.own_texts, |c| c.general.own_texts ^= true);
             l.toggle(tr("Our menu on the desktop"), tr("A right click and Ctrl+V on the desktop work as in the built-in file manager"), cfg.general.own_desktop, |c| c.general.own_desktop ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
             l.pick(own("Quieter minimized apps"), own("They get less processor time"), picks!(cfg.unplugged.quiet, unplugged.quiet; own("Off") => QuietApps::Off, tr("On battery") => QuietApps::Battery, own("Always") => QuietApps::Always));

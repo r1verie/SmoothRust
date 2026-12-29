@@ -210,7 +210,7 @@ pub fn uninstall() -> Done {
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     crate::parts::give_folders();
-    crate::parts::offer_pictures(false);
+    crate::parts::offer(false, false);
     taskbar::restore();
     set_autostart(false)?;
     if keys_file().exists() {

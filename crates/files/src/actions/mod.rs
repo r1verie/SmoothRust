@@ -3,13 +3,14 @@
 
 use super::*;
 
-/// Opens a picture in the viewer of the program around us. False: it is not wanted, the default app gets it.
-static VIEWER: std::sync::OnceLock<fn(&std::path::Path) -> bool> = std::sync::OnceLock::new();
-pub fn show_pictures_with(viewer: fn(&std::path::Path) -> bool) {
-    let _ = VIEWER.set(viewer);
+/// Opens a file in the program around us, which has a viewer for pictures and an editor for texts. False: it is not for
+/// them, the default app gets it.
+static OURS: std::sync::OnceLock<fn(&std::path::Path) -> bool> = std::sync::OnceLock::new();
+pub fn open_files_with(ours: fn(&std::path::Path) -> bool) {
+    let _ = OURS.set(ours);
 }
-fn viewer_took(p: &std::path::Path) -> bool {
-    is_pic(p) && VIEWER.get().is_some_and(|show| show(p))
+fn ours_took(p: &std::path::Path) -> bool {
+    p.is_file() && OURS.get().is_some_and(|open| open(p))
 }
 
 /// Same list as photoview's EXTS.
@@ -224,7 +225,7 @@ pub(super) unsafe fn activate(h: HWND, p: PathBuf, is_dir: bool) {
     else if is_dir { go(h, p) }
     else if sh::is_portable(&p) { let _ = sh::open_portable(h, &p); } // a file on a phone: the shell copies it out and opens it
     else if zip == Some(ZipOpen::Viewer) { load(h, p) } // a zip opens like a folder (on the desktop: in its own window, above, #738); "Extract here" is in its menu
-    else if viewer_took(&p) { winrust_common::files::add_to_recent(&p) }
+    else if ours_took(&p) { winrust_common::files::add_to_recent(&p) }
     else {
         if !is_dir && p.is_file() {
             winrust_common::files::add_to_recent(&p);

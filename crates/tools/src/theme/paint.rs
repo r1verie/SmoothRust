@@ -1,0 +1,93 @@
+use super::{fill, label, strip, tab_cross};
+use crate::{draw, gui::*};
+use windows_sys::Win32::{
+    Graphics::Gdi::*,
+    UI::Shell::DefSubclassProc,
+};
+use winrust_common::style::{self, pal};
+
+/// Push buttons are drawn whole; other custom-draw notifications are left to the control.
+pub(super) fn draw_button(c: &NMCUSTOMDRAW) -> Option<LRESULT> {
+    let mut name = [0u16; 16];
+    unsafe { GetClassNameW(c.hdr.hwndFrom, name.as_mut_ptr(), 16) };
+    if !from_w(&name).eq_ignore_ascii_case("button") || c.dwDrawStage != CDDS_PREPAINT {
+        return None;
+    }
+    let p = pal();
+    let h = c.hdr.hwndFrom;
+    let kind = unsafe { GetPropW(h, w("wr-kind").as_ptr()) } as usize;
+    let pressed = c.uItemState & CDIS_SELECTED != 0;
+    let level = crate::anim::hover(h, c.uItemState & CDIS_HOT != 0);
+    let active = !unsafe { GetPropW(h, w("wr-active").as_ptr()) }.is_null();
+    let radius = if style::style().square() { 0 } else { px(12) };
+    let mix = crate::anim::mix;
+    let caption = text(h);
+    unsafe { SelectObject(c.hdc, send(h, WM_GETFONT, 0, 0) as HFONT) };
+    match kind {
+        KIND_TAB => {
+            let s = strip();
+            fill(c.hdc, &c.rc, s);
+            // the active tab runs on into the window below it
+            if active {
+                draw::round(c.hdc, &RECT { bottom: c.rc.bottom + radius, ..c.rc }, radius, p.bg, None);
+            } else if level > 0.0 {
+                draw::round(c.hdc, &RECT { bottom: c.rc.bottom - px(4), ..c.rc }, radius, mix(s, p.bg, level * 0.8), None);
+            }
+            let ink = if active { p.text } else { mix(p.dim, p.text, level) };
+            let cross = tab_cross(c.rc.right - c.rc.left, active);
+            label(c.hdc, &caption, RECT { left: c.rc.left + px(12), right: c.rc.right - px(if cross { 30 } else { 4 }), ..c.rc }, ink, DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+            if cross && (active || level > 0.0) {
+                draw::glyph(c.hdc, "\u{E8BB}", RECT { left: c.rc.right - px(30), right: c.rc.right - px(8), ..c.rc }, p.dim, 7);
+            }
+        }
+        KIND_FLAT | KIND_FLAT_STRIP => {
+            let base = if kind == KIND_FLAT_STRIP { strip() } else { p.bg };
+            fill(c.hdc, &c.rc, base);
+            let t = if pressed { 1.0 } else { level };
+            if t > 0.0 {
+                draw::round(c.hdc, &c.rc, radius, mix(base, p.hover, t), None);
+            }
+            let ink = if c.uItemState & CDIS_DISABLED != 0 { mix(p.bg, p.text, 0.35) } else { p.text };
+            label(c.hdc, &caption, c.rc, ink, DT_CENTER | DT_NOPREFIX);
+        }
+        KIND_ACCENT => {
+            fill(c.hdc, &c.rc, p.bg);
+            let ink = draw::on(p.accent);
+            draw::round(c.hdc, &c.rc, radius, mix(p.accent, ink, if pressed { 0.25 } else { level * 0.14 }), None);
+            label(c.hdc, &caption, c.rc, ink, DT_CENTER | DT_NOPREFIX);
+        }
+        _ => {
+            let border = if c.uItemState & CDIS_FOCUS != 0 { p.accent } else { p.line };
+            let back = if pressed { p.active } else { mix(p.bg, p.active, level) };
+            let border = if level > 0.0 { mix(border, p.accent, level * 0.6) } else { border };
+            fill(c.hdc, &c.rc, p.bg);
+            draw::round(c.hdc, &c.rc, radius, back, Some(border));
+            label(c.hdc, &caption, c.rc, p.text, DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            if active {
+                fill(c.hdc, &RECT { left: c.rc.left + px(8), right: c.rc.right - px(8), top: c.rc.bottom - px(3), bottom: c.rc.bottom - px(1) }, p.accent);
+            }
+        }
+    }
+    Some(CDRF_SKIPDEFAULT as LRESULT)
+}
+
+/// DarkMode_Explorer has no edge for an edit box or a list box and Windows draws a thick white one: this puts the grey line of the other boxes there.
+pub(super) unsafe extern "system" fn edge_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    let done = unsafe { DefSubclassProc(h, msg, wp, lp) };
+    if msg == WM_NCPAINT && !style::style().light() && unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32 & WS_EX_CLIENTEDGE != 0 {
+        unsafe {
+            let mut r: RECT = std::mem::zeroed();
+            GetWindowRect(h, &mut r);
+            OffsetRect(&mut r, -r.left, -r.top);
+            let dc = GetWindowDC(h);
+            for colour in [0x9B9B9B, pal().bg] {
+                let b = CreateSolidBrush(colour);
+                FrameRect(dc, &r, b);
+                DeleteObject(b);
+                InflateRect(&mut r, -1, -1);
+            }
+            ReleaseDC(h, dc);
+        }
+    }
+    done
+}

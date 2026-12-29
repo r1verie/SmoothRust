@@ -1,0 +1,22 @@
+//! Small programs in place of those that come with Windows, from WinRust's wintools (see licenses/winrust) in our look.
+//! For now it is the text editor. `gui`, `theme`, `draw` and `anim` are what they share.
+mod anim;
+mod draw;
+mod gui;
+mod look_order;
+pub mod notepad;
+mod richedit;
+mod theme;
+
+/// Runs the test `name` once more in a process of its own, for what tests on other threads would disturb: true in that process.
+#[cfg(test)]
+fn alone(name: &str, env: &[(&str, &str)]) -> bool {
+    const MARK: &str = "WINTOOLS_TEST_ALONE";
+    if std::env::var_os(MARK).is_some() {
+        return true;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name]).env(MARK, "1").envs(env.iter().copied()).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains(" 1 passed;"), "{:?}\n{text}{}", out.status, String::from_utf8_lossy(&out.stderr));
+    false
+}

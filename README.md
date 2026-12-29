@@ -88,6 +88,9 @@ administrator rights and changes nothing; a right click shows the file in the ex
 **The photo viewer** opens when you open a picture in the file manager, and Windows offers it under *Open with*. The arrow keys go through the folder, the wheel
 zooms, <kbd>F11</kbd> fills the screen and <kbd>F5</kbd> starts a slide show. A right click has the rest. A switch in the settings gives pictures back to the default app.
 
+**Smooth Notepad** opens plain texts from the file manager, one tab for each. What you have not saved is still there the next time, and it asks before it
+overwrites a file that another program has changed. Find and replace, line ends, encodings, zoom and printing are in its menus. It has a switch, too.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files and pictures. Type to search, and <kbd>Enter</kbd> puts it right where you were typing.
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder.
 
