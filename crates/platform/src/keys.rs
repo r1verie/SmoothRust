@@ -50,6 +50,10 @@ pub enum Key {
     DeskPaste,
     /// The space bar there: a look into the selected file. With `true` it only closes.
     DeskLook(bool),
+    /// One of the shortcuts the user made: modifiers << 16 | key, as in `OWN`.
+    Own(u32),
+    /// Pressed while a shortcut is being chosen; 0 for Esc.
+    Recorded(u32),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -65,6 +69,16 @@ pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static FILES: AtomicBool = AtomicBool::new(false);
 pub static TASKS: AtomicBool = AtomicBool::new(false);
 pub static FIND: AtomicBool = AtomicBool::new(false);
+/// How many shortcuts of their own a user can have.
+pub const OWN_MAX: usize = 24;
+/// Them: modifiers << 16 | key, with Alt 1, Ctrl 2, Shift 4 and Win 8. 0 ends the list.
+static OWN: [AtomicU32; OWN_MAX] = [const { AtomicU32::new(0) }; OWN_MAX];
+/// The next key pressed becomes a shortcut.
+pub static RECORD: AtomicBool = AtomicBool::new(false);
+pub fn set_own(list: impl IntoIterator<Item = u32>) {
+    let mut list = list.into_iter();
+    OWN.iter().for_each(|o| o.store(list.next().unwrap_or(0), Relaxed));
+}
 /// Our menu on the desktop, and our copying.
 pub static DESK: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
@@ -144,6 +158,8 @@ struct On {
     files: bool,
     tasks: bool,
     find: bool,
+    own: [u32; OWN_MAX],
+    record: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -244,10 +260,10 @@ impl Machine {
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
-                    if active && !self.used && (on.win || on.win_only || self.kept) {
+                    if active && !self.used && (on.win || on.win_only || on.record || self.kept) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
-                        if !self.kept && !self.with {
+                        if !self.kept && !self.with && !on.record {
                             out.key = Some(Key::Win);
                         }
                     }
@@ -277,6 +293,21 @@ impl Machine {
                 return out;
             }
             _ => {}
+        }
+        let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+        let chord = (self.alt as u32 | (ctrl as u32) << 1 | (self.shift as u32) << 2 | (self.win as u32) << 3) << 16 | vk as u32;
+        // AltGr comes with Ctrl and writes characters.
+        let writes = self.down[VK_RMENU.0 as usize] && self.down[VK_LCONTROL.0 as usize];
+        if on.record || !on.switching && !writes && on.own.contains(&chord) {
+            // Neither the Start menu of Windows nor the menu of a window opens afterwards.
+            self.kept |= self.win;
+            self.alt_kept |= self.alt;
+            let key = if !on.record {
+                Key::Own(chord)
+            } else {
+                Key::Recorded(if chord == VK_ESCAPE.0 as u32 { 0 } else { chord })
+            };
+            return Verdict { swallow: true, mask: self.win && down && !was, key: (down && !was).then_some(key) };
         }
         if on.volume && !self.win {
             let k = match v {
@@ -404,6 +435,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     files: FILES.load(Relaxed),
                     tasks: TASKS.load(Relaxed),
                     find: FIND.load(Relaxed),
+                    own: std::array::from_fn(|i| OWN[i].load(Relaxed)),
+                    record: RECORD.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -460,8 +493,16 @@ fn share(on: bool) {
         let bits = if on { [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum() } else { 0usize };
         unsafe {
             let _ = SetPropW(window(h), NOTE, Some(HANDLE(bits as _)));
+            for (o, name) in OWN.iter().zip(own_notes()) {
+                let _ = SetPropW(window(h), name, Some(HANDLE(if on { o.load(Relaxed) as usize } else { 0 } as _)));
+            }
         }
     }
+}
+/// Where the shortcuts of the user are written, one each.
+fn own_notes() -> &'static [windows::core::HSTRING] {
+    static NAMES: std::sync::OnceLock<Vec<windows::core::HSTRING>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| (0..OWN_MAX).map(|i| format!("SmoothKeys{i}").into()).collect())
 }
 /// Always true in the shell. In the helper only while a program with more rights than the shell is in front;
 /// otherwise the shell hears the key itself.
@@ -487,6 +528,7 @@ fn ours_to_answer() -> bool {
             for (i, b) in [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS].iter().enumerate() {
                 b.store(bits >> i & 1 != 0, Relaxed);
             }
+            set_own(own_notes().iter().map(|n| GetPropW(window(host), n).0 as usize as u32));
         }
         high
     }
@@ -536,6 +578,8 @@ impl Key {
             Key::Files => (16, 0),
             Key::Tasks => (17, 0),
             Key::Find => (18, 0),
+            Key::Own(k) => (19, k as isize),
+            Key::Recorded(k) => (20, k as isize),
             Key::Native(k, shift) => (15, (k as isize) << 1 | shift as isize),
         }
     }
@@ -559,6 +603,8 @@ impl Key {
             16 => Key::Files,
             17 => Key::Tasks,
             18 => Key::Find,
+            19 => Key::Own(b as u32),
+            20 => Key::Recorded(b as u32),
             _ => return None,
         })
     }
@@ -752,7 +798,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, files: false, tasks: false, find: false, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, files: false, tasks: false, find: false, own: [0; OWN_MAX], record: false, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -775,7 +821,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, own: [0; OWN_MAX], record: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -824,7 +870,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, own: [0; OWN_MAX], record: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -873,11 +919,45 @@ mod tests {
     }
     #[test]
     fn keys_survive_the_way_to_the_shell() {
-        for k in [Key::Win, Key::App(8, true), Key::App(0, false), Key::Quick, Key::Tray, Key::Search, Key::Clips, Key::Switch(true), Key::Switch(false), Key::SwitchDone, Key::SwitchKey(0x31), Key::VolumeUp, Key::VolumeDown, Key::Mute, Key::Notifications, Key::Sound, Key::Files, Key::Tasks, Key::Native(0x53, true)] {
+        for k in [Key::Win, Key::App(8, true), Key::App(0, false), Key::Quick, Key::Tray, Key::Search, Key::Clips, Key::Switch(true), Key::Switch(false), Key::SwitchDone, Key::SwitchKey(0x31), Key::VolumeUp, Key::VolumeDown, Key::Mute, Key::Notifications, Key::Sound, Key::Files, Key::Tasks, Key::Own(9 << 16 | 0x54), Key::Recorded(0), Key::Native(0x53, true)] {
             let (a, b) = k.pack();
             assert_eq!(Key::unpack(a, b), Some(k));
         }
         assert_eq!(Key::unpack(0, 0), None);
+    }
+    const CTRL_ALT_T: u32 = 3 << 16 | 0x54;
+    const WIN_J: u32 = 8 << 16 | 0x4A;
+    fn with_own() -> On {
+        let mut own = [0; OWN_MAX];
+        (own[0], own[1]) = (CTRL_ALT_T, WIN_J);
+        On { own, ..ALL }
+    }
+    #[test]
+    fn shortcuts_of_the_user() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const T: u16 = 0x54;
+        const J: u16 = 0x4A;
+        let v = run(&mut Machine::default(), &with_own(), &[(CTRL, true), (ALT, true), (T, true), (T, true), (T, false), (ALT, false), (CTRL, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::Own(CTRL_ALT_T)) });
+        assert_eq!((v[3].key, v[3].swallow, v[4].swallow), (None, true, true));
+        assert_eq!(v[5], Verdict { swallow: false, mask: true, key: None }, "no menu of the window");
+        let v = run(&mut Machine::default(), &with_own(), &[(LWIN, true), (J, true), (J, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Own(WIN_J)) });
+        assert_eq!(v[3], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+        // One modifier more or less, or AltGr, is something else.
+        for keys in [&[(CTRL, true), (T, true)][..], &[(CTRL, true), (ALT, true), (VK_LSHIFT.0, true), (T, true)], &[(CTRL, true), (VK_RMENU.0, true), (T, true)], &[(T, true)]] {
+            assert!(run(&mut Machine::default(), &with_own(), keys).iter().all(|v| *v == Verdict::default()), "{keys:?}");
+        }
+    }
+    #[test]
+    fn choosing_a_shortcut() {
+        let on = On { record: true, ..with_own() };
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (0x31, true), (0x31, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Recorded(8 << 16 | 0x31)) }, "even what has a meaning");
+        assert_eq!(v[3], Verdict { swallow: false, mask: true, key: None });
+        // Win on its own neither opens Start nor is a shortcut.
+        assert_eq!(run(&mut Machine::default(), &on, &[(LWIN, true), (LWIN, false)])[1], Verdict { swallow: false, mask: true, key: None });
+        assert_eq!(run(&mut Machine::default(), &on, &[(VK_ESCAPE.0, true)])[0].key, Some(Key::Recorded(0)));
     }
     #[test]
     fn sound_shortcut() {

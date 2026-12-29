@@ -98,6 +98,9 @@ history goes on with its result.
 keys seek and change the volume, <kbd>F</kbd> fills the screen, and <kbd>G</kbd> and <kbd>H</kbd> shift the subtitles. What Windows cannot play it offers to open in VLC, if
 that is installed. It is under *Open with*, and a switch in the settings makes it open films and music in the file manager.
 
+**Shortcuts of your own** open an app, a folder or a file from anywhere: right-click it in Start and choose *Keyboard shortcut…*, or add it on the *Shortcuts* page of the
+settings, and press the keys. Those in use by Windows, Smooth Desktop or another program are not taken.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files and pictures. Type to search, and <kbd>Enter</kbd> puts it right where you were typing.
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder.
 

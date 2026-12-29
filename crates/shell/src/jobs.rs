@@ -78,6 +78,8 @@ pub enum Msg {
     /// Windows shows another picture than before.
     OtherWallpaper,
     ChosenIcon(String, String),
+    /// A file or folder that keys are to open.
+    ChosenTarget(String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -511,6 +513,15 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
     });
 }
 
+/// Let the user choose what a shortcut opens.
+pub fn choose_target(link: &Link, folder: bool) {
+    let link = link.clone();
+    thread("target", move || {
+        if let Some(p) = crate::pick::any(folder) {
+            link.send(Msg::ChosenTarget(p));
+        }
+    });
+}
 /// Let the user choose a picture for an app.
 pub fn choose_icon(link: &Link, id: String) {
     let link = link.clone();

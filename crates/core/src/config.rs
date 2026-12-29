@@ -128,6 +128,7 @@ pub struct Config {
     pub feeds: Feeds,
     pub rates: Rates,
     pub unplugged: Unplugged,
+    pub keys: Keys,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -300,6 +301,21 @@ impl QuietApps {
     }
 }
 
+/// Shortcuts the user made.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Keys {
+    pub own: Vec<OwnKey>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnKey {
+    /// As in "Ctrl+Alt+T".
+    pub keys: String,
+    /// The id of an app, or a path.
+    pub open: String,
+}
+
 /// Refresh rates of the laptop's own screen, in Hz; 0 is the highest it has.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -462,6 +478,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             rates: section(&t, "rates"),
             unplugged: section(&t, "unplugged"),
+            keys: section(&t, "keys"),
         };
         c.repair();
         c
@@ -488,6 +505,8 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        let mut seen = std::collections::HashSet::new();
+        self.keys.own.retain(|k| !k.keys.is_empty() && !k.open.is_empty() && seen.insert(k.keys.to_lowercase()));
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -523,6 +542,15 @@ mod tests {
     }
 
     #[test]
+    fn one_shortcut_opens_one_thing() {
+        let key = |keys: &str, open: &str| OwnKey { keys: keys.into(), open: open.into() };
+        let mut c = Config::default();
+        c.keys.own = vec![key("Ctrl+Alt+T", "a"), key("ctrl+alt+t", "b"), key("", "c"), key("Win+J", "")];
+        c.repair();
+        assert_eq!(c.keys.own, [key("Ctrl+Alt+T", "a")]);
+    }
+
+    #[test]
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
@@ -535,6 +563,7 @@ mod tests {
         c.bar.order.push(Island::Gpu);
         c.unplugged = Unplugged { close: true, apps: vec!["C:/R/R.exe".into()], quiet: QuietApps::Battery };
         c.search.everywhere = true;
+        c.keys.own = vec![OwnKey { keys: "Ctrl+Alt+T".into(), open: r"C:\Films".into() }];
         (c.alerts.gpu, c.rates) = (true, Rates { auto: true, battery: 120, plugged: 240 });
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }

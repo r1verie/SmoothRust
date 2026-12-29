@@ -37,8 +37,14 @@ impl App {
         if at.slot == Slot::Menu {
             self.close_menu();
         }
+        if !matches!(a, Act::OwnKey(_) | Act::None) {
+            self.stop_recording();
+        }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::OwnKey(open) => self.record(open),
+            Act::OwnKeyGone(open) => self.set(|c| c.keys.own.retain(|k| k.open != open)),
+            Act::OwnKeyFor(folder) => jobs::choose_target(&self.link, folder),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {

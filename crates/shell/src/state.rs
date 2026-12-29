@@ -224,6 +224,11 @@ pub enum Act {
     Url(String),
     /// A line as for the Run window, and whether as administrator.
     Run(String, bool),
+    /// Choose the keys that open this app or path, or forget them.
+    OwnKey(String),
+    OwnKeyGone(String),
+    /// Look for a folder, or a file, to open with keys.
+    OwnKeyFor(bool),
     /// Our file manager and task manager, or those of Windows.
     Files,
     Tasks,
@@ -424,6 +429,7 @@ pub struct State {
     pub main: isize,
     pub autostart: bool,
     pub own_zip: bool,
+    pub recording: Option<crate::hotkeys::Recording>,
     /// Cleaning up (`None`), or the memory that gave.
     pub freed: Option<Option<u64>>,
     pub update: crate::update::Stage,
@@ -517,6 +523,7 @@ impl State {
             main: 0,
             autostart: false,
             own_zip: true,
+            recording: None,
             freed: None,
             update: Default::default(),
         }

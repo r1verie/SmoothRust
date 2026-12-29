@@ -1313,6 +1313,7 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::ChosenTarget(path) => self.record(path),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
@@ -1506,7 +1507,7 @@ impl App {
             self.volume_shown();
         }
     }
-    fn take_keys(&self) {
+    pub fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
         // What the Windows key opens belongs to the bar. Without ours it is the key of the Windows taskbar.
@@ -1525,10 +1526,13 @@ impl App {
         keys::TASKS.store(on && g.own_tasks, Relaxed);
         keys::FIND.store(on && g.find_key, Relaxed);
         keys::DESK.store(on && g.own_desktop && !self.game, Relaxed);
+        let own = if on { crate::hotkeys::codes(&self.st.cfg.keys.own) } else { vec![] };
+        let own_keys = !own.is_empty() || self.st.recording.is_some();
+        keys::set_own(own);
         if on && g.own_desktop {
             crate::parts::desktop_soon();
         }
-        if win_only || alt_tab || on && (win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key) {
+        if win_only || alt_tab || own_keys || on && (win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2087,6 +2091,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.stop_recording();
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
@@ -2459,6 +2464,9 @@ impl App {
             let g = &c.general;
             ((g.own_files, g.own_tasks, g.own_desktop, g.own_pictures, g.own_texts), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
+        if was.keys != now.keys {
+            self.take_keys();
+        }
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();

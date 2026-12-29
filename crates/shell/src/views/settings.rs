@@ -152,6 +152,28 @@ impl List<'_, '_, '_> {
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
+    /// What keys of the user open, the keys, and a way to be rid of them.
+    fn own_key(&mut self, open: &str, keys: &str) {
+        let st = self.ui.st;
+        let now = st.recording.as_ref().filter(|r| r.open == open);
+        let name = crate::hotkeys::name(st, open);
+        let sub = match now {
+            Some(r) if !r.problem.is_empty() => own(r.problem).to_string(),
+            Some(_) => own("Press the keys together. Esc stops").to_string(),
+            None if open.contains(":\\") => open.to_string(),
+            None => own("Opens it, or switches to it").to_string(),
+        };
+        let label = if now.is_some() { own("Press keys…").to_string() } else { keys.replace('+', " + ") };
+        let w = self.ui.p.measure(&label, 13.0, 600) + 32.0;
+        let gone = if keys.is_empty() { 0.0 } else { 38.0 };
+        let Some(q) = self.row(&name, &sub, w + gone) else { return };
+        let right = flush(q, 32.0);
+        let kind = if now.is_some() { Kind::Primary } else { Kind::Normal };
+        self.ui.button(rect(right - gone - w, q.cy() - 16.0, w, 32.0), None, &label, kind, Act::OwnKey(open.into())).detail = format!("{name}, {sub}");
+        if gone > 0.0 {
+            self.ui.icon_button(rect(right - 32.0, q.cy() - 16.0, 32.0, 32.0), g::DELETE, tr("Remove"), Act::OwnKeyGone(open.into()));
+        }
+    }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
@@ -370,6 +392,14 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
         }
         Page::Keys => {
+            l.section(own("Your own"));
+            let new = st.recording.iter().filter(|r| cfg.keys.own.iter().all(|k| k.open != r.open)).map(|r| (r.open.as_str(), ""));
+            for (open, keys) in new.chain(cfg.keys.own.iter().map(|k| (k.open.as_str(), k.keys.as_str()))) {
+                l.own_key(open, keys);
+            }
+            l.button(own("Add a folder"), "", own("Choose"), Act::OwnKeyFor(true));
+            l.button(own("Add a file or program"), "", own("Choose"), Act::OwnKeyFor(false));
+            l.note(own("For an app, right-click it in Start or on the bar and choose “Keyboard shortcut…”. Your shortcuts go before those inside a program, and rest while a game fills the screen."));
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
