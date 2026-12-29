@@ -16,9 +16,11 @@ fn main() {
             r.set_icon_with_id(&format!("res/{part}/c{look}.ico"), &(id + look).to_string());
         }
     }
-    // The map of a drive (3) has them for the dark and the light look, which are the ones we have.
-    for look in 0..2 {
-        r.set_icon_with_id(&format!("res/disk/c{look}.ico"), &(320 + look).to_string());
+    // The map of a drive (3) and the picture viewer (4) have them for the dark and the light look, which are the ones we have.
+    for (part, id) in [("disk", 320), ("photos", 420)] {
+        for look in 0..2 {
+            r.set_icon_with_id(&format!("res/{part}/c{look}.ico"), &(id + look).to_string());
+        }
     }
     if let Err(e) = r.compile() {
         // The program works without it, for those who build without the resource compiler.

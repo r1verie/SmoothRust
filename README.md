@@ -82,6 +82,9 @@ history, startup, users, services, and rules that a program keeps after a restar
 **Disk space**, found among the apps, shows what takes the space on a drive as a map: every folder and file is as large as what it holds. It needs no
 administrator rights and changes nothing; a right click shows the file in the explorer.
 
+**The photo viewer** opens when you open a picture in the file manager, and Windows offers it under *Open with*. The arrow keys go through the folder, the wheel
+zooms, <kbd>F11</kbd> fills the screen and <kbd>F5</kbd> starts a slide show. A right click has the rest. A switch in the settings gives pictures back to the default app.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files and pictures. Type to search, and <kbd>Enter</kbd> puts it right where you were typing.
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder.
 

@@ -15,6 +15,7 @@ path = "src/main.rs"
 rust-explorer = { path = "../files" }
 rtaskmgr-win32 = { path = "../tasks" }
 wiztree = { path = "../disk" }
+photoview = { path = "../photos" }
 winrust-common = { path = "../common" }
 smooth-core.workspace = true
 smooth-motion.workspace = true

@@ -1506,6 +1506,9 @@ impl App {
         if on {
             crate::instead::wish(self.host, g.own_tasks);
         }
+        if on {
+            crate::parts::offer_pictures(g.own_pictures);
+        }
         if on && g.own_files {
             crate::parts::take_folders();
         } else if on {
@@ -2412,7 +2415,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.own_files, g.own_tasks, g.own_desktop), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            ((g.own_files, g.own_tasks, g.own_desktop, g.own_pictures), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

@@ -313,6 +313,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "photoview"
+version = "0.1.0"
+dependencies = [
+ "rust-explorer",
+ "windows",
+ "windows-sys 0.61.2",
+ "winrust-common",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -533,6 +543,7 @@ dependencies = [
 name = "smooth-shell"
 version = "1.0.0"
 dependencies = [
+ "photoview",
  "rtaskmgr-win32",
  "rust-explorer",
  "serde_json",

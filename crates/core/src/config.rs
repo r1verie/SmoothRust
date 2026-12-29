@@ -148,6 +148,8 @@ pub struct General {
     pub own_files: bool,
     /// Ctrl+Shift+Esc and Ctrl+Alt+Del open the task manager in here.
     pub own_tasks: bool,
+    /// Pictures in the file manager open in the viewer in here, and Windows offers it under "Open with".
+    pub own_pictures: bool,
     /// A right click on the desktop opens the menu in here, and Ctrl+V there copies with us.
     pub own_desktop: bool,
     /// Alt+Space opens the quick search.
@@ -332,6 +334,7 @@ impl Default for General {
             clips_key: true,
             own_files: true,
             own_tasks: true,
+            own_pictures: true,
             own_desktop: true,
             find_key: true,
             clock: Clock::Auto,

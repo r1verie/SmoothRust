@@ -60,7 +60,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    if let Some(part) = [parts::FILES, parts::TASKS, parts::DISK].into_iter().find(|p| *p == first) {
+    if let Some(part) = [parts::FILES, parts::TASKS, parts::DISK, parts::PHOTOS].into_iter().find(|p| *p == first) {
         return parts::be(part);
     }
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
