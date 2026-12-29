@@ -11,6 +11,7 @@ pub mod xfade;
 mod i18n;
 #[cfg(feature = "audio")]
 pub mod audio;
+pub mod adaptive_brightness;
 pub mod apps;
 pub mod assoc;
 pub mod backbuf;
@@ -26,6 +27,7 @@ pub mod desktop;
 pub mod deskicons;
 #[cfg(feature = "dwrite")]
 pub mod dwrite;
+pub mod dpi;
 pub mod eco;
 pub mod edits;
 pub mod fg;
@@ -56,6 +58,7 @@ pub mod portal;
 pub mod power;
 pub mod power_mode;
 pub mod proc;
+pub mod proxy;
 pub mod quiet;
 #[cfg(feature = "radios")]
 pub mod radios;
@@ -69,6 +72,7 @@ pub mod shell_block;
 pub mod shortcuts;
 pub mod startmenu;
 pub mod startup;
+pub mod storage;
 pub mod store;
 pub mod style;
 pub mod tables;
@@ -155,6 +159,13 @@ pub fn windows_build() -> u32 {
 /// Windows 11 or later: the taskbar moved its buttons to the middle there.
 pub fn win11() -> bool {
     windows_build() >= 22000
+}
+
+/// Loads a Windows system DLL from System32 only, never from the current directory or PATH.
+pub fn load_system_dll(name: &str) -> windows_sys::Win32::Foundation::HMODULE {
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) }
 }
 
 /// `lang!()`: the current `Lang`. `cfg!(test)` is checked in the calling crate, so its unit tests keep their Russian expectations.

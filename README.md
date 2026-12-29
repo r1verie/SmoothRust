@@ -98,6 +98,10 @@ history goes on with its result.
 keys seek and change the volume, <kbd>F</kbd> fills the screen, and <kbd>G</kbd> and <kbd>H</kbd> shift the subtitles. What Windows cannot play it offers to open in VLC, if
 that is installed. It is under *Open with*, and a switch in the settings makes it open films and music in the file manager.
 
+**PC Settings** has the everyday settings of Windows in one quick window: display, sound (also for each app), power and storage, network and Wi-Fi, Bluetooth, installed
+apps and what is in this PC. <kbd>Ctrl</kbd>+<kbd>K</kbd> searches them. A new resolution or refresh rate goes back after 15 seconds unless you keep it. The settings of
+Windows stay where they are, also under <kbd>Win</kbd>+<kbd>I</kbd>.
+
 **Shortcuts of your own** open an app, a folder or a file from anywhere: right-click it in Start and choose *Keyboard shortcut…*, or add it on the *Shortcuts* page of the
 settings, and press the keys. Those in use by Windows, Smooth Desktop or another program are not taken.
 

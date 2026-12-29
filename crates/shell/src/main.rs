@@ -36,6 +36,7 @@ const HELP: &str = "smooth-desktop [option]
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --files [path]  the file manager
   --tasks       the task manager
+  --settings [page]  the settings of Windows
   --quit        end the running copy
   --restore     bring the Windows taskbar and Explorer's folders back
   --install     copy to your programs, with a shortcut
@@ -66,7 +67,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    if let Some(part) = [parts::FILES, parts::TASKS, parts::DISK, parts::PHOTOS, parts::NOTES, parts::CALC, parts::PLAY].into_iter().find(|p| *p == first) {
+    if let Some(part) = parts::asked(first) {
         return parts::be(part);
     }
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };

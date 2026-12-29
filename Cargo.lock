@@ -399,6 +399,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-settings"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "windows-collections",
+ "windows-sys 0.61.2",
+ "winrust-common",
+]
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -546,6 +556,7 @@ dependencies = [
  "photoview",
  "rtaskmgr-win32",
  "rust-explorer",
+ "rust-settings",
  "serde_json",
  "smooth-compose",
  "smooth-core",
