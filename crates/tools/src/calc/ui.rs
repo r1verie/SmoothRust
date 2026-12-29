@@ -129,7 +129,9 @@ pub(super) fn set_mode(h: HWND, mode: Mode) {
         visible(EXTRA0 + i, mode == Mode::Scientific || mode == Mode::Programmer);
     }
     visible(ANGLE, mode == Mode::Scientific);
-    visible(HISTORY, keys);
+    if !keys {
+        visible(HISTORY, false);
+    }
     visible(BASES, mode == Mode::Programmer);
     for id in [CAT, FROM, TO, RESULT] {
         visible(id, !keys);
@@ -151,14 +153,49 @@ pub(super) fn set_mode(h: HWND, mode: Mode) {
     update();
 }
 
+const HISTORY_WIDTH: i32 = 170;
+const SIDES: i32 = 8;
+
+/// The history makes room for the keys where there is not enough for both. All in the same unit; `one` is a logical pixel.
+pub(super) fn history_fits(width: i32, columns: i32, one: f32) -> bool {
+    width as f32 >= (columns * 56 + HISTORY_WIDTH + SIDES) as f32 * one
+}
+
+/// The widths of the buttons for the modes: all the same, unless a longer name needs what a shorter one can spare.
+pub(super) fn mode_widths(names: [i32; 4], room: i32, most: i32) -> [i32; 4] {
+    let each = (room / 4).min(most);
+    if names.iter().all(|n| *n <= each) {
+        return [each; 4];
+    }
+    let spare = (room - names.iter().sum::<i32>()) / 4;
+    names.map(|n| n + spare)
+}
+/// What the names need at least, with some air around them.
+fn mode_names() -> [i32; 4] {
+    std::array::from_fn(|i| text_width(item(MODES.start + i)) + px(16))
+}
+
+/// The smallest size of the window, in logical pixels.
+fn smallest(mode: Mode) -> (i32, i32) {
+    let (width, height) = match mode {
+        Mode::Standard => (320, 420),
+        Mode::Scientific => (440, 420),
+        Mode::Programmer => (440, 500),
+        Mode::Converter => (320, 280),
+    };
+    let names = if MAIN_H.get() == 0 { 0 } else { mode_names().iter().sum::<i32>() * 100 / px(100) + 2 * SIDES + 16 };
+    (width.max(names), height)
+}
+
 pub(super) fn layout(h: HWND) {
     let (cx, cy) = client(h);
     let gap = px(4);
     let mode = MODE.get();
     let bar = caption::height(h);
-    let width = ((cx - px(16)) / 4).min(px(120));
-    for (i, id) in MODES.enumerate() {
-        place(item(id), px(8) + i as i32 * width, bar + px(2), width - px(4), px(28));
+    let mut left = px(SIDES);
+    for (id, width) in MODES.zip(mode_widths(mode_names(), cx - 2 * px(SIDES), px(120))) {
+        place(item(id), left, bar + px(2), width - px(4), px(28));
+        left += width;
     }
     let head = bar + px(36);
     place(item(FIELD), px(12), head + px(6), cx - px(24), px(44));
@@ -174,8 +211,16 @@ pub(super) fn layout(h: HWND) {
         place(item(BASES), px(12), top, cx - px(24), px(76));
         top += px(80);
     }
-    let history = px(170);
     let columns = if mode == Mode::Standard { 4 } else { 7 };
+    let list = item(HISTORY);
+    let fits = history_fits(cx, columns, px(100) as f32 / 100.0);
+    unsafe {
+        if !fits && GetFocus() == list {
+            SetFocus(item(FIELD));
+        }
+        ShowWindow(list, if fits { SW_SHOW } else { SW_HIDE });
+    }
+    let history = if fits { px(HISTORY_WIDTH) } else { 0 };
     let area = cx - history - 2 * gap;
     let (kw, kh) = (area / columns, (cy - top - gap) / 7);
     for i in 0..4 {
@@ -231,6 +276,10 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
         }
         WM_SIZE => layout(h),
+        WM_GETMINMAXINFO => {
+            let (width, height) = smallest(MODE.get());
+            no_smaller(lp, width, height);
+        }
         WM_SETFOCUS => unsafe { SetFocus(item(FIELD)); },
         WM_CONTEXTMENU if wp as HWND == item(HISTORY) => history::menu(h, lp),
         WM_COMMAND => {

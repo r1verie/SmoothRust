@@ -187,6 +187,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             unsafe { DragAcceptFiles(h, 1) };
         }
         WM_SIZE => layout(),
+        WM_GETMINMAXINFO => no_smaller(lp, 420, 260),
         WM_PAINT => paint(h),
         WM_LBUTTONDOWN if super::format::on_names(h, crate::draw::point(lp)) => super::format::choose(),
         WM_NOTIFY if unsafe { (*(lp as *const NMHDR)).code } == RE_SELCHANGE => status_redraw(),

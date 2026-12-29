@@ -67,6 +67,17 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_window_keeps_its_keys() {
+        use super::ui::{history_fits, mode_widths};
+        assert_eq!([304, 401, 402, 544].map(|w| history_fits(w, 4, 1.0)), [false, false, true, true]);
+        assert_eq!([(424, 1.0), (744, 1.0), (744, 1.5)].map(|(w, one)| history_fits(w, 7, one)), [false, true, false]);
+        assert_eq!(mode_widths([70, 60, 80, 70], 528, 120), [120; 4]);
+        assert_eq!(mode_widths([70, 60, 80, 70], 320, 120), [80; 4]);
+        // the long name gets what the others can spare, and all of them stay inside
+        assert_eq!(mode_widths([70, 60, 90, 70], 300, 120), [72, 62, 92, 72]);
+    }
+
+    #[test]
     fn the_sign_key_keeps_brackets_paired() {
         assert_eq!(negated("5"), "-(5)");
         assert_eq!(negated("-(5)"), "5");

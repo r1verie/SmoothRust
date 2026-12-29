@@ -215,6 +215,25 @@ pub const KIND_FLAT: usize = 2; // with "wr-active" it is the chosen one of seve
 pub const KIND_FLAT_STRIP: usize = 3; // flat, on the darker tab strip
 pub const KIND_ACCENT: usize = 4;
 
+/// For WM_GETMINMAXINFO: the window gets no smaller than that, in logical pixels.
+pub fn no_smaller(lp: LPARAM, width: i32, height: i32) {
+    unsafe { (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: px(width), y: px(height) } };
+}
+
+/// How wide the text of a control is, in its own font.
+pub fn text_width(h: HWND) -> i32 {
+    let s = w(&text(h));
+    let mut size = SIZE { cx: 0, cy: 0 };
+    unsafe {
+        let dc = GetDC(h);
+        let old = SelectObject(dc, send(h, WM_GETFONT, 0, 0) as HGDIOBJ);
+        GetTextExtentPoint32W(dc, s.as_ptr(), s.len() as i32 - 1, &mut size);
+        SelectObject(dc, old);
+        ReleaseDC(h, dc);
+    }
+    size.cx
+}
+
 /// The title bar of the window is ours, over a strip of tabs or right above the rest. It is part of the client area: caption::height.
 pub fn own_title(h: HWND, tabs: bool) {
     unsafe { SetPropW(h, w(if tabs { "wr-strip" } else { "wr-title" }).as_ptr(), 1 as HANDLE) };
