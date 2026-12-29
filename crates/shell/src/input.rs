@@ -986,6 +986,7 @@ impl App {
         }
         self.show_focus(Some((self.screens[n].input, slot, p)));
     }
+    /// The only way to change the focus: setting it alone leaves its frame on the screen.
     pub fn show_focus(&mut self, f: Option<(isize, Slot, Place)>) {
         if f.is_none() && self.focus.is_none() {
             return;
