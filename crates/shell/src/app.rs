@@ -1189,6 +1189,10 @@ impl App {
             Msg::Copied(c) => self.copied(c),
             Msg::Recorder(news, small) => self.recorder_says(news, small),
             Msg::FilmGone(id, gone) => self.film_gone(id, gone),
+            Msg::Helper(h) => {
+                self.st.helper = h;
+                self.dirty |= topic::VIEW;
+            }
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {
@@ -2081,6 +2085,9 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.own_zip = crate::parts::own_zip();
+                if self.st.helper != crate::install::Helper::Busy {
+                    jobs::helper(&self.link, None);
+                }
             }
             _ => {}
         }

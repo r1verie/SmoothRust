@@ -233,8 +233,9 @@ computer and nothing else. It can be switched off, and leaves out what password 
 ## Known limits
 
 - Virtual desktops and Win+Tab stay with Windows.
-- While a program that runs as administrator is in front, Windows keeps its keys from normal programs. `smooth-desktop --keys-install` sets up a small helper with
-  administrator rights that passes them on; `--keys-remove` takes it away. It is not updated by itself.
+- While a program that runs as administrator is in front, Windows keeps its keys from normal programs. Settings > General > Replace Task Manager > *Everywhere* sets up a
+  small helper with administrator rights that passes them on, and opens the built-in task manager wherever that of Windows is asked for. Another choice
+  takes the helper away (`--keys-install` and `--keys-remove` do the same). It is not updated by itself; the settings say when it is from another version.
 - Archives other than ZIP open in the program you have for them.
 - Not tried: touch screens, ARM64.
 

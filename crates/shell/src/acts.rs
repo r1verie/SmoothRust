@@ -464,6 +464,21 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::TasksReach(r) => {
+                if self.st.helper != crate::install::Helper::Busy {
+                    self.set(|c| c.general.own_tasks = r != crate::install::Reach::Off);
+                    if let Some(on) = r.needs(self.st.helper) {
+                        self.act(Act::Helper(on), at);
+                    }
+                }
+            }
+            Act::Helper(on) => {
+                if self.st.helper != crate::install::Helper::Busy {
+                    self.st.helper = crate::install::Helper::Busy;
+                    jobs::helper(&self.link, Some(on));
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Act::OwnZip(on) => {
                 crate::parts::set_own_zip(on);
                 self.st.own_zip = crate::parts::own_zip();

@@ -276,6 +276,30 @@ pub fn run_in(target: &str, args: &str, admin: bool, dir: &str) -> bool {
         r.0 as isize > 32
     }
 }
+/// Start a program as administrator and wait until it has ended: whether it said that all went well. Windows asks the user
+/// first, who may say no. Not on the thread of the interface.
+pub fn run_high(target: &str, args: &str) -> bool {
+    unsafe {
+        let (target, args) = (HSTRING::from(target), HSTRING::from(args));
+        let mut i = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpVerb: w!("runas"),
+            lpFile: PCWSTR(target.as_ptr()),
+            lpParameters: PCWSTR(args.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        if ShellExecuteExW(&mut i).is_err() || i.hProcess.is_invalid() {
+            return false;
+        }
+        WaitForSingleObject(i.hProcess, INFINITE);
+        let mut code = 1;
+        let _ = GetExitCodeProcess(i.hProcess, &mut code);
+        let _ = CloseHandle(i.hProcess);
+        code == 0
+    }
+}
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }

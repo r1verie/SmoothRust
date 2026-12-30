@@ -188,6 +188,9 @@ pub enum Act {
     StashDelete(u64),
     /// A recording and its file, which goes to the Recycle Bin.
     FilmDelete(u64),
+    /// Set up the helper with the rights of an administrator, or take it away.
+    Helper(bool),
+    TasksReach(crate::install::Reach),
     StashClear,
     Sort(Sort),
     /// Draw on a picture.
@@ -437,6 +440,7 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub autostart: bool,
+    pub helper: crate::install::Helper,
     pub own_zip: bool,
     pub recording: Option<crate::hotkeys::Recording>,
     /// Cleaning up (`None`), or the memory that gave.
@@ -532,6 +536,7 @@ impl State {
             monitor: 0,
             main: 0,
             autostart: false,
+            helper: Default::default(),
             own_zip: true,
             recording: None,
             freed: None,

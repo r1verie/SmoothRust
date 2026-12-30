@@ -1,4 +1,5 @@
 //! Settings. Each page is a list of rows; every change applies at once.
+use crate::install::{Helper, Reach};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
@@ -241,7 +242,20 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Replace File Explorer"), tr("Folders and Win+E open the built-in file manager"), cfg.general.own_files, |c| c.general.own_files ^= true);
             l.switch(tr("Open archives here"), tr("ZIP files open like folders. Off: in the app Windows has for them, such as WinRAR"), st.own_zip, Act::OwnZip(!st.own_zip));
-            l.toggle(tr("Replace Task Manager"), tr("Ctrl+Shift+Esc and Ctrl+Alt+Del open the built-in one"), cfg.general.own_tasks, |c| c.general.own_tasks ^= true);
+            let (helper, reach) = (st.helper, Reach::now(cfg.general.own_tasks, st.helper));
+            let sub = match reach {
+                _ if helper == Helper::Busy => own("Windows is asking for permission…"),
+                Reach::Off => own("Windows' own opens"),
+                Reach::Keys => own("Ours opens with Ctrl+Shift+Esc and from Start"),
+                Reach::Everywhere => own("Ours opens, also with Ctrl+Alt+Del"),
+            };
+            let ways = [(own("Off"), Reach::Off), (own("Shortcut"), Reach::Keys), (own("Everywhere"), Reach::Everywhere)];
+            l.choose(tr("Replace Task Manager"), sub, &ways.map(|(name, r)| (name.to_string(), r == reach, Act::TasksReach(r))));
+            if reach == Reach::Off && helper.there() {
+                l.button(own("The helper is still there"), own("Windows asks for permission to remove it"), tr("Remove"), Act::Helper(false));
+            } else if helper == Helper::Older {
+                l.button(own("The helper is from another version"), own("It keeps working. Windows asks for permission to update it"), own("Update"), Act::Helper(true));
+            }
             l.toggle(own("Open pictures here"), own("Pictures in the file manager open in the built-in viewer"), cfg.general.own_pictures, |c| c.general.own_pictures ^= true);
             l.toggle(own("Open texts here"), own("Plain texts in the file manager open in the built-in editor"), cfg.general.own_texts, |c| c.general.own_texts ^= true);
             l.toggle(own("Play films and music here"), own("Those in the file manager open in the built-in player"), cfg.general.own_media, |c| c.general.own_media ^= true);

@@ -53,6 +53,7 @@ pub enum Msg {
     Recorder(crate::record::News, Option<Pixels>),
     /// Whether this recording is in the Recycle Bin now.
     FilmGone(u64, bool),
+    Helper(crate::install::Helper),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
     /// It has been let go; `true` when somebody took it.
@@ -468,6 +469,16 @@ pub fn agents(link: &Link) {
     });
 }
 
+/// How the helper stands. `set`: set it up or take it away first, which Windows asks the user about.
+pub fn helper(link: &Link, set: Option<bool>) {
+    let link = link.clone();
+    thread("helper", move || {
+        if let Some(on) = set {
+            crate::install::keys_set(on);
+        }
+        link.send(Msg::Helper(crate::install::keys_look()));
+    });
+}
 pub fn running(link: &Link) {
     let link = link.clone();
     thread("running", move || link.send(Msg::Running(rtaskmgr_win32::battery::running())));

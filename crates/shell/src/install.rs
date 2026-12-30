@@ -110,6 +110,58 @@ pub fn keys_run() {
         });
     }
 }
+/// How the helper stands, for the settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Helper {
+    #[default]
+    Missing,
+    /// Windows is asking the user, or it is being set up.
+    Busy,
+    Ready,
+    /// It came from another version of this program, and does not follow it by itself.
+    Older,
+}
+impl Helper {
+    pub fn there(self) -> bool {
+        matches!(self, Helper::Ready | Helper::Older)
+    }
+}
+/// Where our task manager opens in place of that of Windows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reach {
+    Off,
+    /// With the shortcut and from Start, which needs no helper.
+    Keys,
+    Everywhere,
+}
+impl Reach {
+    pub fn now(own: bool, helper: Helper) -> Reach {
+        match (own, helper.there()) {
+            (false, _) => Reach::Off,
+            (true, false) => Reach::Keys,
+            (true, true) => Reach::Everywhere,
+        }
+    }
+    /// Whether the helper has to be set up or taken away for this.
+    pub fn needs(self, helper: Helper) -> Option<bool> {
+        let wanted = self == Reach::Everywhere;
+        (wanted != helper.there()).then_some(wanted)
+    }
+}
+pub fn keys_look() -> Helper {
+    look(&keys_file(), &exe(), || task::on(KEYS))
+}
+fn look(helper: &Path, own: &Path, task: impl Fn() -> bool) -> Helper {
+    if !helper.exists() || !task() {
+        return Helper::Missing;
+    }
+    let same = || Some(std::fs::metadata(helper).ok()?.len() == std::fs::metadata(own).ok()?.len() && std::fs::read(helper).ok()? == std::fs::read(own).ok()?);
+    if same() == Some(false) { Helper::Older } else { Helper::Ready }
+}
+/// Set it up, or take it away. Windows asks the user for the rights.
+pub fn keys_set(on: bool) -> bool {
+    util::run_high(&exe().to_string_lossy(), if on { "--keys-install" } else { "--keys-remove" })
+}
 /// Both of these need an administrator.
 pub fn keys_install() -> Done {
     let to = keys_file();
@@ -247,5 +299,44 @@ pub fn failed(e: &Error) {
     }
     unsafe {
         MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth Desktop"), MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn one_choice_stands_for_the_setting_and_the_helper() {
+        for h in [Helper::Missing, Helper::Ready, Helper::Older] {
+            for r in [Reach::Off, Reach::Keys, Reach::Everywhere] {
+                // Once Windows was allowed to do it, what was chosen is what shows.
+                let after = match r.needs(h) {
+                    Some(true) => Helper::Ready,
+                    Some(false) => Helper::Missing,
+                    None => h,
+                };
+                assert_eq!(Reach::now(r != Reach::Off, after), r);
+            }
+        }
+        // Whoever says no keeps what there was. Off needs nobody's permission.
+        assert_eq!(Reach::now(true, Helper::Missing), Reach::Keys);
+        assert_eq!(Reach::now(false, Helper::Ready), Reach::Off);
+    }
+    #[test]
+    fn the_helper_is_known_by_its_file_and_its_task() {
+        let dir = std::env::temp_dir().join(format!("smooth-helper-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (helper, own) = (dir.join("helper.exe"), dir.join("own.exe"));
+        std::fs::write(&own, b"new").unwrap();
+        assert_eq!(look(&helper, &own, || true), Helper::Missing);
+        std::fs::write(&helper, b"new").unwrap();
+        assert_eq!(look(&helper, &own, || true), Helper::Ready);
+        // Without its task nothing starts it.
+        assert_eq!(look(&helper, &own, || false), Helper::Missing);
+        for other in [&b"old"[..], b"older"] {
+            std::fs::write(&helper, other).unwrap();
+            assert_eq!(look(&helper, &own, || true), Helper::Older);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
