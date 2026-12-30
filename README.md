@@ -117,6 +117,10 @@ Windows stay where they are, also under <kbd>Win</kbd>+<kbd>I</kbd>.
 settings, and press the keys. Those in use by Windows, Smooth Desktop or another program are not taken.
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files and pictures. Type to search, and <kbd>Enter</kbd> puts it right where you were typing.
+**Snipping tool.** Win+Shift+S, then drag an area, click a window or choose Full screen. The screen stands still meanwhile, so open
+menus can be in the picture. It is copied, waits in the pill and is saved in `Pictures\Screenshots`. *Picture / Video* at the top
+switches to the recorder. Settings > Shortcuts gives the keys back to Windows.
+
 **Screen recorder.** Win+Shift+R, then drag over an area or choose Full screen; or type "record" in the search. The pill shows the
 time, with Pause and Stop, and then holds the video for you to drag into a chat. It is also in `Videos\Screen Recordings`. 30 or 60 frames per
 second, with the sound of the computer and, if you turn it on, the microphone (Settings > General).

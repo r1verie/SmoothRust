@@ -1150,6 +1150,7 @@ impl App {
                 }
                 self.choose(if back { -1 } else { 1 });
             }
+            Key::Snip => self.snip(false),
             Key::Record => self.act(Act::Record(true), self.keyboard()),
             Key::Own(k) => self.own_key(k, self.keyboard()),
             Key::Recorded(k) => self.recorded(k),
@@ -1169,7 +1170,7 @@ impl App {
         let program = match k {
             VK_L => return util::session::lock(),
             VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
-            VK_S if shift => "ms-screenclip:",
+            VK_S if shift => return self.snip(false),
             VK_G => "ms-gamebar:",
             VK_I => "ms-settings:",
             VK_P => "DisplaySwitch.exe",

@@ -178,6 +178,8 @@ pub enum Act {
     TimerStop,
     /// Record a whole screen, or an area that is asked for. Ends a recording that runs.
     Record(bool),
+    /// Take a picture of the screen.
+    Snip,
     RecordPause,
     RecordStop,
     Tab(Tab),

@@ -1,17 +1,18 @@
-//! Recording the screen. The work is done by `wintools::record` in a process of its own; here it is started, told to
+//! Pictures and recordings of the screen. The work is done by `wintools::record` in a process of its own; here it is started, told to
 //! pause and to stop, and what it made is offered in the pill.
 use crate::app::{App, Tick};
-use crate::jobs::{Link, Msg};
+use crate::jobs::{Copied, Link, Msg};
 use crate::views::topic;
 use smooth_compose::Bitmap;
 use smooth_core::i18n::own;
 use smooth_core::stash::{Picture, StashKind};
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, util};
+use smooth_platform::{apps, clipboard, image, util};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 pub const FLAG: &str = "--record";
@@ -48,7 +49,11 @@ impl Rec {
 /// What the recorder says.
 #[derive(Debug, PartialEq)]
 pub enum News {
+    /// An area was chosen, to be recorded.
+    Filming,
     Started,
+    /// A picture was taken: its file.
+    Shot(String),
     Cancelled,
     Failed(String),
     Done(Film),
@@ -67,6 +72,8 @@ fn read(line: &str) -> Option<News> {
     let mut next = || p.next().unwrap_or("");
     Some(match next() {
         "started" => News::Started,
+        "filming" => News::Filming,
+        "shot" => News::Shot(next().into()),
         "cancelled" => News::Cancelled,
         "failed" => News::Failed(next().into()),
         "done" => News::Done(Film { path: next().into(), size: (next().parse().ok()?, next().parse().ok()?), no_mic: next() == "1", why: next().into() }),
@@ -74,20 +81,36 @@ fn read(line: &str) -> Option<News> {
     })
 }
 
-/// Where the recordings go: beside those of Windows' own recorder.
-fn folder() -> PathBuf {
-    use windows::Win32::UI::Shell::{FOLDERID_Videos, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
-    let videos = unsafe { SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_DEFAULT, None) }.ok().map(util::take);
-    videos.map_or_else(util::data_dir, PathBuf::from).join("Screen Recordings")
+/// Where they go: the recordings and the pictures, beside those of Windows' own tool.
+fn folders() -> [PathBuf; 2] {
+    use windows::Win32::UI::Shell::{FOLDERID_Pictures, FOLDERID_Screenshots, FOLDERID_Videos, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    let known = |id| unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }.ok().map(|p| PathBuf::from(util::take(p)));
+    let shots = known(FOLDERID_Screenshots).or_else(|| Some(known(FOLDERID_Pictures)?.join("Screenshots")));
+    [known(FOLDERID_Videos).unwrap_or_else(util::data_dir).join("Screen Recordings"), shots.unwrap_or_else(|| util::data_dir().join("Screenshots"))]
 }
 
 /// Be the recorder: what follows `--record`.
 pub fn be(args: &[String]) {
     let on = |i: usize| args.get(i).is_some_and(|a| a == "1");
-    wintools::record::run(on(0), on(1), on(2), on(3), &args.get(4).map_or_else(folder, PathBuf::from));
+    let [films, pictures] = folders();
+    let to = |i: usize, usual| args.get(i).map_or(usual, PathBuf::from);
+    let want = wintools::record::Want {
+        choose: on(0),
+        sixty: on(1),
+        computer: on(2),
+        mic: on(3),
+        picture: on(4),
+        film: on(5),
+        wait: Duration::from_millis(args.get(6).and_then(|a| a.parse().ok()).unwrap_or(0)),
+        films: to(7, films),
+        pictures: to(8, pictures),
+    };
+    wintools::record::run(&want, |path, w, h, bgra| smooth_platform::image::save_png(path, &Pixels { w, h, bgra }).map_err(|e| e.message()));
 }
 
-fn start(link: &Link, args: &[&str]) -> Option<ChildStdin> {
+fn start(link: &Link, args: &[&str]) -> Option<(u32, ChildStdin)> {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let id = NEXT.fetch_add(1, Relaxed);
     const NO_CONSOLE: u32 = 0x0800_0000;
     let exe = std::env::current_exe().ok()?;
     let mut child = Command::new(exe).arg(FLAG).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(NO_CONSOLE).spawn().ok()?;
@@ -96,19 +119,32 @@ fn start(link: &Link, args: &[&str]) -> Option<ChildStdin> {
     util::thread("recorder", move || {
         let mut ended = false;
         for news in BufReader::new(from).lines().map_while(Result::ok).filter_map(|l| read(&l)) {
-            ended |= news != News::Started;
+            ended |= !matches!(news, News::Started | News::Filming);
             let small = match &news {
+                News::Shot(path) => {
+                    shot(&link, path);
+                    None
+                }
                 News::Done(f) => apps::preview(&f.path, crate::jobs::BIG as i32),
                 _ => None,
             };
-            link.send(Msg::Recorder(news, small));
+            link.send(Msg::Recorder(id, news, small));
         }
         if !ended {
-            link.send(Msg::Recorder(News::Failed(String::new()), None));
+            link.send(Msg::Recorder(id, News::Failed(String::new()), None));
         }
         let _ = child.wait();
     });
-    Some(to)
+    Some((id, to))
+}
+/// Copies the new picture, and makes it ready for the pill.
+fn shot(link: &Link, path: &str) {
+    let c = std::fs::read(path).ok().and_then(|png| {
+        clipboard::write(link.host, &clipboard::Clip::Png(png.clone()));
+        crate::jobs::keep_picture(&image::decode(&png, 0).ok()?, Some(&png), true)
+    });
+    let name = Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    link.send(Msg::Snipped(c, name));
 }
 
 impl App {
@@ -117,19 +153,60 @@ impl App {
         if self.st.rec.is_some() {
             return self.record_stop();
         }
+        if area {
+            return self.select(false, false);
+        }
         // Our own panel should not be in the picture.
         self.close(true);
         if self.run.hands_off {
             return;
         }
-        let r = &self.st.cfg.record;
-        let on = |b| if b { "1" } else { "0" };
-        self.recorder = start(&self.link, &[on(area), on(r.fps > 30), on(r.sound), on(r.microphone)]);
-        if self.recorder.is_none() {
-            return self.say(own("The recording did not start"), "");
-        }
+        let Some((id, to)) = self.start_recorder(false, false, false) else { return self.say(own("The recording did not start"), "") };
+        (self.recorder_id, self.recorder) = (id, Some(to));
         self.st.rec = Some(Rec::new(Stage::Starting, Duration::ZERO));
         self.rec_changed();
+    }
+    fn start_recorder(&self, area: bool, picture: bool, wait: bool) -> Option<(u32, ChildStdin)> {
+        let r = &self.st.cfg.record;
+        let on = |b| if b { "1" } else { "0" };
+        // One recording at a time, but pictures can be taken meanwhile.
+        let film = self.st.rec.is_none();
+        start(&self.link, &[on(area), on(r.fps > 30), on(r.sound), on(r.microphone), on(picture), on(film), if wait { "350" } else { "0" }])
+    }
+    /// Take a picture of the screen. `panel`: it was asked for in a panel of ours, which should not be in it.
+    pub fn snip(&mut self, panel: bool) {
+        if self.st.cfg.general.snip_key {
+            self.select(true, panel);
+        } else {
+            self.close(false);
+            util::thread("open", move || {
+                std::thread::sleep(Duration::from_millis(if panel { 350 } else { 0 }));
+                util::open("ms-screenclip:");
+            });
+        }
+    }
+    /// Let the user choose a picture or a film, or stop asking.
+    fn select(&mut self, picture: bool, panel: bool) {
+        if self.selector.take().is_some() || self.run.hands_off {
+            return;
+        }
+        // Something open when the keys are pressed may be just what the picture is of.
+        if panel || !picture {
+            self.close(!panel);
+        }
+        self.selector = self.start_recorder(true, picture, panel);
+        if self.selector.is_none() {
+            self.say(own("The snipping tool did not start"), "");
+        }
+    }
+    pub fn snipped(&mut self, c: Option<Copied>, name: &str) {
+        let shown = c.is_some() && self.st.cfg.feeds.clipboard && self.st.cfg.alerts.shots && !self.game;
+        if let Some(c) = c {
+            self.copied(c);
+        }
+        if !shown {
+            self.say(own("Screenshot saved and copied"), name);
+        }
     }
     fn tell(&mut self, what: &str) {
         if let Some(to) = &mut self.recorder {
@@ -167,7 +244,23 @@ impl App {
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER | topic::PILL | topic::NOTES;
     }
-    pub fn recorder_says(&mut self, news: News, small: Option<Pixels>) {
+    pub fn recorder_says(&mut self, id: u32, news: News, small: Option<Pixels>) {
+        if let Some((_, to)) = self.selector.take_if(|s| s.0 == id) {
+            match news {
+                News::Filming => {
+                    (self.recorder_id, self.recorder) = (id, Some(to));
+                    self.st.rec = Some(Rec::new(Stage::Starting, Duration::ZERO));
+                    self.rec_changed();
+                }
+                News::Failed(why) => self.say(own("The snipping tool failed"), &why),
+                _ => {}
+            }
+            return;
+        }
+        // One that was sent away has nothing more to say.
+        if id != self.recorder_id || news == News::Filming {
+            return;
+        }
         if news == News::Started {
             // Not once more, when it had to begin again without the graphics card, and not after it was told to stop.
             if let Some(r) = self.st.rec.as_mut().filter(|r| matches!(r.stage, Stage::Starting | Stage::Running)) {
@@ -181,7 +274,7 @@ impl App {
         match news {
             News::Failed(why) => self.say(own("The recording failed"), &why),
             News::Done(f) => self.recorded_film(f, small),
-            News::Started | News::Cancelled => {}
+            _ => {}
         }
     }
     pub fn film_delete(&mut self, id: u64) {
@@ -238,6 +331,14 @@ fn recycle(path: &Path) -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_snipping_tool_says_is_understood() {
+        assert_eq!(read("filming\r\n"), Some(News::Filming));
+        assert_eq!(read(r"shot	C:\Pictures\Screenshot 1.png"), Some(News::Shot(r"C:\Pictures\Screenshot 1.png".into())));
+        let [films, pictures] = folders();
+        assert!(films.is_absolute() && pictures.is_absolute() && films != pictures);
+    }
 
     /// Leaves an empty file in the Recycle Bin. By hand.
     #[test]

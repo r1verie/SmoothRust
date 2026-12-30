@@ -20,6 +20,12 @@ pub(crate) fn grow(r: Rt, bounds: Rt) -> Rt {
     (l, t, rr, b)
 }
 
+/// The part of `r` that is in `bounds`.
+pub(crate) fn within(r: Rt, bounds: Rt) -> Rt {
+    let (l, t) = (r.0.clamp(bounds.0, bounds.2), r.1.clamp(bounds.1, bounds.3));
+    (l, t, r.2.clamp(l, bounds.2), r.3.clamp(t, bounds.3))
+}
+
 /// The video's size for a region: even sides (H.264 wants them), scaled down when it is over the encoder's limit.
 pub(super) fn video_size(w: i32, h: i32) -> (i32, i32) {
     let k = (MAX_W as f64 / w as f64).min(MAX_H as f64 / h as f64).min(1.0);

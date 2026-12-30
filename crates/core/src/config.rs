@@ -163,6 +163,8 @@ pub struct General {
     pub clips_key: bool,
     /// Win+Shift+R records the screen.
     pub record_key: bool,
+    /// Win+Shift+S opens our snipping tool, not the one of Windows.
+    pub snip_key: bool,
     /// Folders and Win+E open the file manager in here.
     #[serde(alias = "own_apps")]
     pub own_files: bool,
@@ -374,6 +376,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             record_key: true,
+            snip_key: true,
             own_files: true,
             own_tasks: true,
             own_pictures: true,

@@ -1,4 +1,4 @@
-//! The screen recorder, from WinRust's topbar: a part of the screen into an MP4 file. It runs in a process of its own, only
+//! The snipping tool: a picture of a part of the screen, or a film of it. The recorder is from WinRust's topbar. It runs in a process of its own, only
 //! while it records: the encoder brings the drivers of every graphics card with it, and with the process they are gone.
 //! The bar tells it what to do on its standard input (`pause`, `go`, `stop`) and reads on its output how it is getting on.
 //! When the bar goes away the input ends, and the recording is finished like after `stop`.
@@ -25,6 +25,7 @@ mod mp4;
 mod pick;
 mod plan;
 mod sound;
+mod still;
 use capture::capture;
 use plan::Rt;
 use sound::Sound;
@@ -52,19 +53,51 @@ fn say(line: &str) {
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
 }
 
-/// Records the screen under the pointer, or with `area` what the user drags over, into a new file in `folder`.
-/// Says `started`, and at the end `cancelled`, `failed` and why, or `done`: file, width, height, whether the microphone
+/// What is wanted.
+pub struct Want {
+    /// The user chooses what; else it is a film of the screen under the pointer.
+    pub choose: bool,
+    /// Begin with the choice of a picture.
+    pub picture: bool,
+    /// A film may be chosen too.
+    pub film: bool,
+    pub sixty: bool,
+    pub computer: bool,
+    pub mic: bool,
+    /// Let a panel of ours go away first.
+    pub wait: Duration,
+    pub films: PathBuf,
+    pub pictures: PathBuf,
+}
+/// Writes a picture: where to, its width and height, and its pixels.
+pub type Save = fn(&Path, u32, u32, Vec<u8>) -> Result<(), String>;
+
+/// Takes a picture or records, into a new file. Says `shot` and the file, or `filming` once an area is chosen and
+/// `started`. At the end it says `cancelled`, `failed` and why, or `done`: file, width, height, whether the microphone
 /// was missing, and why it ended if nobody stopped it.
-pub fn run(area: bool, sixty: bool, computer: bool, mic: bool, folder: &Path) {
-    let how = How { fps: if sixty { 60 } else { 30 }, sound: Sound { computer, mic } };
+pub fn run(want: &Want, save: Save) {
+    let how = How { fps: if want.sixty { 60 } else { 30 }, sound: Sound { computer: want.computer, mic: want.mic } };
     unsafe {
         MAIN.store(windows_sys::Win32::System::Threading::GetCurrentThreadId(), Relaxed);
         thread::spawn(listen);
-        let soon = area.then(|| thread::spawn(|| capture::get_ready()));
-        let at = if area { pick::area() } else { pick::here() };
-        _ = soon.map(|s| s.join());
-        let Some(r) = at.filter(|_| !STOP.load(Relaxed)) else { return say("cancelled") };
-        match session(r, how, folder) {
+        SetThreadDpiAwarenessContext(-4isize as _); // real pixels of every screen
+        thread::sleep(want.wait);
+        let at = if want.choose { pick::area(want.picture, want.film) } else { pick::here().map(pick::Choice::Film) };
+        let r = match at.filter(|_| !STOP.load(Relaxed)) {
+            None => return say("cancelled"),
+            Some(pick::Choice::Picture(r, still)) => {
+                let _ = CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+                let (w, h, px) = still.cut(r);
+                let done = new_file(&want.pictures, t!("Снимок экрана", "Screenshot"), "png").and_then(|p| save(&p, w, h, px).map(|()| p));
+                return match done {
+                    Ok(p) => say(&format!("shot\t{}", p.display())),
+                    Err(why) => say(&format!("failed\t{}", why.trim())),
+                };
+            }
+            Some(pick::Choice::Film(r)) => r,
+        };
+        say("filming");
+        match session(r, how, &want.films) {
             Ok((file, why)) => {
                 let (w, h) = plan::video_size(r.2 - r.0, r.3 - r.1);
                 say(&format!("done\t{}\t{w}\t{h}\t{}\t{}", file.display(), NO_MIC.load(Relaxed) as u8, why.unwrap_or_default().trim()));
@@ -89,16 +122,16 @@ fn listen() {
     unsafe { PostThreadMessageW(MAIN.load(Relaxed), WM_NULL, 0, 0) };
 }
 
-fn new_file(folder: &Path) -> Result<PathBuf, String> {
+fn new_file(folder: &Path, what: &str, ext: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let mut t: SYSTEMTIME = unsafe { zeroed() };
     unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
-    let stem = format!("{} {:04}-{:02}-{:02} {:02}-{:02}-{:02}", t!("Запись", "Recording"), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-    (1..).map(|n| folder.join(if n == 1 { format!("{stem}.mp4") } else { format!("{stem} ({n}).mp4") })).find(|p| !p.exists()).ok_or_else(String::new)
+    let stem = format!("{what} {:04}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    (1..).map(|n| folder.join(if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({n}).{ext}") })).find(|p| !p.exists()).ok_or_else(String::new)
 }
 
 unsafe fn session(r: Rt, how: How, folder: &Path) -> Result<(PathBuf, Option<String>), String> {
-    let path = new_file(folder)?;
+    let path = new_file(folder, t!("Запись", "Recording"), "mp4")?;
     let _frame = frame::Frame::around(r);
     let host = frame::host();
     let (file, to) = (path.clone(), host as isize);

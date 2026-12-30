@@ -52,7 +52,9 @@ pub enum Msg {
     Freed(u64),
     Copied(Copied),
     /// From the recorder, with a picture of what it made.
-    Recorder(crate::record::News, Option<Pixels>),
+    Recorder(u32, crate::record::News, Option<Pixels>),
+    /// Our own screenshot, and the name of its file.
+    Snipped(Option<Copied>, String),
     /// Whether this recording is in the Recycle Bin now.
     FilmGone(u64, bool),
     Helper(crate::install::Helper),
@@ -95,7 +97,7 @@ pub enum Msg {
 #[derive(Clone)]
 pub struct Link {
     tx: Sender<Msg>,
-    host: isize,
+    pub host: isize,
     woken: Arc<AtomicBool>,
 }
 impl Link {
@@ -173,8 +175,8 @@ pub fn clips(link: &Link) -> Sender<()> {
             let c = os::clipboard::read_changed(0, &mut sequence).and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
-                os::clipboard::Clip::Image(p) => keep_picture(&p, None, &from),
-                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), &from),
+                os::clipboard::Clip::Image(p) => keep_picture(&p, None, is_shot(&from, os::keys::since_snip())),
+                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), is_shot(&from, os::keys::since_snip())),
             });
             if let Some(c) = c {
                 link.send(Msg::Copied(c));
@@ -187,8 +189,7 @@ pub fn clips(link: &Link) -> Sender<()> {
 pub const BIG: u32 = 720;
 /// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
 /// folder of its own.
-fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
-    let shot = is_shot(from, os::keys::since_snip());
+pub fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
     let dir = data_dir().join("stash");
     // The same picture gets the same name, so copying it twice keeps it once.
     let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));

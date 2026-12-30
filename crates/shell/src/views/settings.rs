@@ -437,6 +437,7 @@ fn rows(l: &mut List, p: Page) {
                 cfg.general.clips_key,
                 |c| c.general.clips_key ^= true,
             );
+            l.toggle("Win+Shift+S", if cfg.general.snip_key { own("A picture of the screen, with our own tool") } else { own("The Snipping Tool of Windows opens") }, cfg.general.snip_key, |c| c.general.snip_key ^= true);
             l.toggle("Win+Shift+R", own("Record the screen; once more to stop"), cfg.general.record_key, |c| c.general.record_key ^= true);
             l.section(tr("All shortcuts"));
             for (k, t) in [

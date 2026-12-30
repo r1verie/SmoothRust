@@ -185,6 +185,9 @@ pub struct App {
     timers: Vec<(Tick, Instant)>,
     /// Where the recorder listens. Without it, it finishes its file and ends.
     pub recorder: Option<std::process::ChildStdin>,
+    /// Which one it is, and the one in which the user is still choosing.
+    pub recorder_id: u32,
+    pub selector: Option<(u32, std::process::ChildStdin)>,
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
@@ -338,6 +341,8 @@ impl App {
             dirty: topic::ALL,
             timers: vec![],
             recorder: None,
+            recorder_id: 0,
+            selector: None,
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -1188,7 +1193,8 @@ impl App {
                 self.dirty |= topic::STATS;
             }
             Msg::Copied(c) => self.copied(c),
-            Msg::Recorder(news, small) => self.recorder_says(news, small),
+            Msg::Recorder(id, news, small) => self.recorder_says(id, news, small),
+            Msg::Snipped(c, name) => self.snipped(c, &name),
             Msg::FilmGone(id, gone) => self.film_gone(id, gone),
             Msg::Helper(h) => {
                 self.st.helper = h;
@@ -1540,6 +1546,7 @@ impl App {
         keys::TASKS.store(on && g.own_tasks, Relaxed);
         keys::FIND.store(on && g.find_key, Relaxed);
         keys::RECORDER.store(on && g.record_key, Relaxed);
+        keys::SNIPPER.store(on && g.snip_key, Relaxed);
         keys::DESK.store(on && g.own_desktop && !self.game, Relaxed);
         let own = if on { crate::hotkeys::codes(&self.st.cfg.keys.own) } else { vec![] };
         let own_keys = !own.is_empty() || self.st.recording.is_some();
@@ -1547,7 +1554,7 @@ impl App {
         if on && g.own_desktop {
             crate::parts::desktop_soon();
         }
-        if win_only || alt_tab || own_keys || on && (win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key) {
+        if win_only || alt_tab || own_keys || on && (win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.record_key || g.snip_key) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();

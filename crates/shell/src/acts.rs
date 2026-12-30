@@ -195,6 +195,7 @@ impl App {
             }
 
             Act::Record(area) => self.record_screen(area),
+            Act::Snip => self.snip(true),
             Act::RecordPause => self.record_pause(),
             Act::RecordStop => self.record_stop(),
 
@@ -428,12 +429,7 @@ impl App {
                 self.expect();
                 self.close(false);
                 let own = self.st.cfg.general.own_files;
-                let shot = u.starts_with("ms-screenclip:");
                 util::thread("open", move || {
-                    if shot {
-                        // Our own panel should not be in the picture.
-                        std::thread::sleep(Duration::from_millis(350));
-                    }
                     if !(own && crate::parts::folder(&u)) {
                         util::open(&u);
                     }
