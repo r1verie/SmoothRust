@@ -128,26 +128,30 @@ pub fn expand(h: HWND, item: HTREEITEM) {
     send(h, TVM_EXPAND, TVE_EXPAND as usize, item);
 }
 
-// ---- the commands of a window: a row of buttons under the title bar, the first opens all of them ----
+// ---- the commands of a window: a row of buttons under the title bar, the first ones open the menus ----
 thread_local!(static COMMANDS: Cell<isize> = const { Cell::new(0) }); // the menu
-const ROW: usize = 1000; // button ids: this one is the menu, those after it are commands
+const ROW: usize = 1000; // button ids: the menus
+const QUICK: usize = ROW + 10; // and the commands
 
 /// Makes the row. `quick`: the commands with a button of their own.
-pub fn command_row_of(h: HWND, title: &str, items: &[Item], quick: &[usize]) {
-    let bar = menu(&[(title, items)]);
-    COMMANDS.set(unsafe { GetSubMenu(bar, 0) } as isize);
-    set_kind(ctl(h, "BUTTON", &format!("{title}  \u{25BE}"), 0, 0, ROW), KIND_FLAT);
+pub fn command_row_of(h: HWND, menus: &[(&str, &[Item])], quick: &[usize]) {
+    let bar = menu(menus);
+    COMMANDS.set(bar as isize);
+    for (i, (title, _)) in menus.iter().enumerate() {
+        set_kind(ctl(h, "BUTTON", &format!("{title}  \u{25BE}"), 0, 0, ROW + i), KIND_FLAT);
+    }
     for &id in quick {
         let label = command_row(bar, id).0;
-        set_kind(ctl(h, "BUTTON", label.split('\t').next().unwrap_or(""), 0, 0, ROW + id), KIND_FLAT);
+        set_kind(ctl(h, "BUTTON", label.split('\t').next().unwrap_or(""), 0, 0, QUICK + id), KIND_FLAT);
     }
 }
 
 /// Places the row at `y`; returns where it ends.
 pub fn place_commands(h: HWND, quick: &[usize], y: i32) -> i32 {
     let mut x = px(6);
-    for id in [0].iter().chain(quick) {
-        let b = unsafe { GetDlgItem(h, (ROW + id) as i32) };
+    let menus = unsafe { GetMenuItemCount(COMMANDS.get() as HMENU) }.max(0) as usize;
+    for id in (ROW..ROW + menus).chain(quick.iter().map(|id| QUICK + id)) {
+        let b = unsafe { GetDlgItem(h, id as i32) };
         let cx = text_width(b) + px(22);
         place(b, x, y, cx, px(26));
         x += cx + px(2);
@@ -155,16 +159,16 @@ pub fn place_commands(h: HWND, quick: &[usize], y: i32) -> i32 {
     x + px(4)
 }
 
-/// The command a button of the row stands for, asked with the menu when it is the first one. The keyboard goes to `back`.
+/// The command a button of the row stands for, asked with the menu when it is one of the first. The keyboard goes to `back`.
 pub fn row_command(h: HWND, wp: WPARAM, back: HWND) -> Option<usize> {
     let id = (wp & 0xffff).checked_sub(ROW)?;
-    let menu = COMMANDS.get() as HMENU;
-    let cmd = if id == 0 {
+    let cmd = if id < QUICK - ROW {
+        let menu = unsafe { GetSubMenu(COMMANDS.get() as HMENU, id as i32) };
         let mut r: RECT = unsafe { std::mem::zeroed() };
-        unsafe { GetWindowRect(GetDlgItem(h, ROW as i32), &mut r) };
+        unsafe { GetWindowRect(GetDlgItem(h, (ROW + id) as i32), &mut r) };
         show_menu(h, menu, &commands_of(menu), POINT { x: r.left, y: r.bottom + px(2) }, None)
     } else {
-        id
+        id + ROW - QUICK
     };
     unsafe { SetFocus(back) };
     (cmd != 0).then_some(cmd)

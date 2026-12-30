@@ -6,8 +6,9 @@ use windows_sys::Win32::{
     Foundation::*,
     System::{DataExchange::*, Memory::*},
     UI::{
-        Controls::{Dialogs::*, EM_SETLIMITTEXT, EM_SETSEL},
-        Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+        Controls::{Dialogs::*, EM_SETEXTENDEDSTYLE, EM_SETLIMITTEXT, EM_SETSEL, ES_EX_CONVERT_EOL_ON_PASTE},
+        Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_TAB},
+        Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
 };
@@ -81,17 +82,61 @@ unsafe extern "system" fn prompt_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     }
 }
 
+/// The multi-line box would keep every key: Tab, Esc and Ctrl+Enter go to the dialog, a plain Enter is a new line.
+unsafe extern "system" fn lines_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    let code = unsafe { DefSubclassProc(h, msg, wp, lp) };
+    if msg != WM_GETDLGCODE || lp == 0 || unsafe { (*(lp as *const MSG)).message } != WM_KEYDOWN {
+        return code;
+    }
+    match wp as u16 {
+        VK_TAB | VK_ESCAPE => {}
+        VK_RETURN if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 => {}
+        _ => return code,
+    }
+    code & !((DLGC_WANTALLKEYS | DLGC_WANTTAB) as LRESULT)
+}
+
 /// A modal one-line input box. None = cancelled.
 pub fn prompt(owner: HWND, title: &str, initial: &str) -> Option<String> {
-    let h = window("smooth-prompt", title, 420, 140, prompt_proc, WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME);
-    let Some(edit) = prompt_edit(h, initial) else {
+    ask(owner, title, initial, false)
+}
+
+/// The same with a multi-line box for text of any length; lines end with CRLF. Ctrl+Enter is OK.
+pub fn prompt_lines(owner: HWND, title: &str, initial: &str) -> Option<String> {
+    ask(owner, title, initial, true)
+}
+
+fn prompt_edit(parent: HWND, initial: &str, lines: bool) -> Option<HWND> {
+    // not id 1: that is IDOK, and the edit's focus notice would press it
+    let many = if lines { WS_VSCROLL | WS_HSCROLL | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32 } else { 0 };
+    let edit = ctl(parent, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32 | many, WS_EX_CLIENTEDGE, 100);
+    if edit.is_null() {
+        return None;
+    }
+    send(edit, EM_SETLIMITTEXT, 0, 0); // 0 = as much as the control can hold
+    if lines {
+        send(edit, EM_SETEXTENDEDSTYLE, ES_EX_CONVERT_EOL_ON_PASTE as usize, ES_EX_CONVERT_EOL_ON_PASTE as isize);
+        unsafe { SetWindowSubclass(edit, Some(lines_proc), 1, 0) };
+    }
+    let expected = initial.split('\0').next().unwrap_or_default().encode_utf16().count();
+    if unsafe { SetWindowTextW(edit, w(initial).as_ptr()) } == 0 || unsafe { GetWindowTextLengthW(edit) } as usize != expected {
+        unsafe { DestroyWindow(edit) };
+        return None;
+    }
+    Some(edit)
+}
+
+fn ask(owner: HWND, title: &str, initial: &str, lines: bool) -> Option<String> {
+    let (width, height) = if lines { (520, 360) } else { (420, 140) };
+    let h = window("smooth-prompt", title, width, height, prompt_proc, WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME);
+    let Some(edit) = prompt_edit(h, initial, lines) else {
         unsafe { DestroyWindow(h) };
         return None;
     };
     let ok = ctl(h, "BUTTON", "OK", WS_TABSTOP | BS_DEFPUSHBUTTON as u32, 0, IDOK as usize);
     let no = ctl(h, "BUTTON", winrust_common::t!("Отмена", "Cancel", ar: "إلغاء الأمر", zh: "取消", tw: "取消", uk: "Скасувати", es: "Cancelar", fr: "Annuler", de: "Abbrechen", tr: "İptal", pl: "Anuluj"), WS_TABSTOP, 0, IDCANCEL as usize);
     let (cx, cy) = client(h);
-    place(edit, px(12), px(16), cx - px(24), px(24));
+    place(edit, px(12), px(16), cx - px(24), if lines { cy - px(68) } else { px(24) });
     place(ok, cx - px(196), cy - px(40), px(90), px(28));
     place(no, cx - px(100), cy - px(40), px(90), px(28));
     theme::attach(h);
@@ -122,21 +167,6 @@ pub fn prompt(owner: HWND, title: &str, initial: &str) -> Option<String> {
     }
 }
 
-fn prompt_edit(parent: HWND, initial: &str) -> Option<HWND> {
-    // not id 1: that is IDOK, and the edit's focus notice would press it
-    let edit = ctl(parent, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE, 100);
-    if edit.is_null() {
-        return None;
-    }
-    send(edit, EM_SETLIMITTEXT, 0, 0); // 0 = as much as the control can hold
-    let expected = initial.split('\0').next().unwrap_or_default().encode_utf16().count();
-    if unsafe { SetWindowTextW(edit, w(initial).as_ptr()) } == 0 || unsafe { GetWindowTextLengthW(edit) } as usize != expected {
-        unsafe { DestroyWindow(edit) };
-        return None;
-    }
-    Some(edit)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,7 +186,7 @@ mod tests {
             hex,
         ];
         for sample in &samples {
-            let edit = prompt_edit(HWND_MESSAGE, sample).expect("edit created");
+            let edit = prompt_edit(HWND_MESSAGE, sample, false).expect("edit created");
             let limit = send(edit, EM_GETLIMITTEXT, 0, 0) as u32;
             assert!(limit >= 0x7FFF_FFFE, "limit was not lifted: {limit}");
             let expected = sample.split('\0').next().unwrap_or_default();
@@ -179,7 +209,7 @@ mod tests {
 
     #[test]
     fn prompt_edit_returns_none_when_control_creation_fails() {
-        assert!(prompt_edit(null_mut(), "value").is_none());
+        assert!(prompt_edit(null_mut(), "value", false).is_none());
     }
 }
 

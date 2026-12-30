@@ -1,5 +1,5 @@
 //! Small programs in place of those that come with Windows, from WinRust's wintools (see licenses/winrust) in our look.
-//! They are the text editor, the calculator, the player, and what happens in Windows and what is built in: events and devices. `gui`, `theme`, `draw` and `anim` are what they share.
+//! They are the text editor, the calculator, the player, and what happens in Windows and what is built in: events, devices and the registry. `gui`, `theme`, `draw` and `anim` are what they share.
 mod anim;
 pub mod calc;
 pub mod devices;
@@ -9,6 +9,9 @@ mod gui;
 mod look_order;
 pub mod notepad;
 pub mod player;
+pub mod regedit;
+mod regperm;
+mod regsearch;
 mod richedit;
 mod theme;
 
