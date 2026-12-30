@@ -16,8 +16,8 @@ fn main() {
             r.set_icon_with_id(&format!("res/{part}/c{look}.ico"), &(id + look).to_string());
         }
     }
-    // The map of a drive (3), the picture viewer (4), the text editor (5), the calculator (6), the player (7) and the settings of Windows (8) have them for the dark and the light look, which are the ones we have.
-    for (part, id) in [("disk", 320), ("photos", 420), ("notes", 520), ("calc", 620), ("play", 720), ("settings", 820)] {
+    // The map of a drive (3), the picture viewer (4), the text editor (5), the calculator (6), the player (7), the settings of Windows (8), the events (9) and the devices (10) have them for the dark and the light look, which are the ones we have.
+    for (part, id) in [("disk", 320), ("photos", 420), ("notes", 520), ("calc", 620), ("play", 720), ("settings", 820), ("events", 920), ("devices", 1020)] {
         for look in 0..2 {
             r.set_icon_with_id(&format!("res/{part}/c{look}.ico"), &(id + look).to_string());
         }

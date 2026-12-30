@@ -111,8 +111,20 @@ unsafe extern "system" fn style_child(h: HWND, _: LPARAM) -> i32 {
     if many || class == "listbox" {
         unsafe { SetWindowSubclass(h, Some(edge_proc), 2, 0) };
     }
-    if class == "richedit50w" {
-        colour(h);
+    let p = pal();
+    match class.as_str() {
+        "richedit50w" => colour(h),
+        "syslistview32" => {
+            send(h, LVM_SETBKCOLOR, 0, p.bg as isize);
+            send(h, LVM_SETTEXTBKCOLOR, 0, p.bg as isize);
+            send(h, LVM_SETTEXTCOLOR, 0, p.text as isize);
+            unsafe { SetWindowSubclass(h, Some(header_proc), 2, 0) };
+        }
+        "systreeview32" => {
+            send(h, TVM_SETBKCOLOR, 0, p.bg as isize);
+            send(h, TVM_SETTEXTCOLOR, 0, p.text as isize);
+        }
+        _ => {}
     }
     1
 }
@@ -179,7 +191,7 @@ unsafe extern "system" fn post_restyle(h: HWND, _: LPARAM) -> i32 {
 }
 
 mod paint;
-use paint::{draw_button, edge_proc};
+use paint::{draw_button, edge_proc, header_proc};
 
 unsafe extern "system" fn window_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
     if msg == style::msg() {

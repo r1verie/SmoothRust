@@ -57,6 +57,10 @@ pub fn confirm(owner: HWND, s: &str) -> bool {
     msg_box(owner, s, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES
 }
 
+pub fn os_error(owner: HWND, what: &str, code: u32) {
+    info(owner, &format!("{what}: {}", std::io::Error::from_raw_os_error(code as i32)));
+}
+
 pub fn font(face: &str, pt: i32) -> HFONT {
     unsafe { CreateFontW(-px(pt * 96 / 72), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, w(face).as_ptr()) }
 }
@@ -202,8 +206,10 @@ pub fn show_menu(h: HWND, menu: HMENU, ids: &[usize], at: POINT, button: Option<
 }
 
 
+mod controls;
 mod dialogs;
 mod focus;
+pub use controls::*;
 pub use dialogs::*;
 pub use focus::keep_focus;
 

@@ -98,6 +98,10 @@ history goes on with its result.
 keys seek and change the volume, <kbd>F</kbd> fills the screen, and <kbd>G</kbd> and <kbd>H</kbd> shift the subtitles. What Windows cannot play it offers to open in VLC, if
 that is installed. It is under *Open with*, and a switch in the settings makes it open films and music in the file manager.
 
+**Smooth Events** shows what Windows and the programs wrote down, a thousand entries at a time, with a filter and a search over their texts. A log can be saved, and
+is only cleared after that. **Smooth Devices** has what is built in and connected, with its state, driver and Windows' own properties; as administrator it turns devices
+on and off and updates or takes back their drivers. It refuses to remove what Windows itself needs.
+
 **PC Settings** has the everyday settings of Windows in one quick window: display, sound (also for each app), power and storage, network and Wi-Fi, Bluetooth, installed
 apps, default apps, Windows Update, security, light and dark, desktop icons, wallpapers and the lock screen, what programs add to the right-click menu, and what is in this
 PC. It turns protection on, never off: for that it opens Windows Security. <kbd>Ctrl</kbd>+<kbd>K</kbd> searches them. A new resolution or refresh rate goes back after 15 seconds unless you keep it. The settings of
