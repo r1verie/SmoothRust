@@ -105,6 +105,9 @@ on and off and updates or takes back their drivers. It refuses to remove what Wi
 **Smooth Registry** edits the settings that Windows and the programs keep in the registry, with an address field, a search and the permissions of a key. What a change
 or a deletion takes away is kept as a `.reg` file first (*File*, *Show the backups*), and the keys that Windows needs to start are neither deleted nor renamed.
 
+**Smooth Disks** shows the drives and how they are divided, as a list and as a picture. It changes names and letters and makes a new volume in free space. Whatever
+could erase something, like formatting, is left to the Disk Management of Windows, one button away.
+
 **PC Settings** has the everyday settings of Windows in one quick window: display, sound (also for each app), power and storage, network and Wi-Fi, Bluetooth, installed
 apps, default apps, Windows Update, security, light and dark, desktop icons, wallpapers and the lock screen, what programs add to the right-click menu, and what is in this
 PC. It turns protection on, never off: for that it opens Windows Security. <kbd>Ctrl</kbd>+<kbd>K</kbd> searches them. A new resolution or refresh rate goes back after 15 seconds unless you keep it. The settings of

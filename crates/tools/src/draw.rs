@@ -81,6 +81,12 @@ pub fn on(c: u32) -> u32 {
     if r * 299 + g * 587 + b * 114 > 150_000 { 0 } else { 0xFF_FFFF }
 }
 
+/// A raised surface: a card on the window background.
+pub fn card() -> u32 {
+    let p = winrust_common::style::pal();
+    crate::anim::mix(p.bg, p.text, 0.06)
+}
+
 /// WM_PAINT of a whole window through a back buffer; `f` draws in client coordinates.
 pub fn paint(h: HWND, f: impl FnOnce(HDC, RECT)) {
     paint_below(h, 0, f);
