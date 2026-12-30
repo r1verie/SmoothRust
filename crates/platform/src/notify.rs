@@ -82,6 +82,24 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
     }
     Some(out)
 }
+/// The latest there is.
+pub struct Newest {
+    /// Different for each.
+    pub order: i64,
+    /// Seconds since 1970, UTC.
+    pub at: i64,
+    pub xml: String,
+    /// The user does not want those of this program in the list of Windows, so we never hear of them.
+    pub unlisted: bool,
+}
+pub fn newest() -> Option<Newest> {
+    const LAST: &CStr = c"SELECT n.ArrivalTime, n.Payload, h.PrimaryId FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'toast' ORDER BY n.ArrivalTime DESC LIMIT 1";
+    let [at, xml, sender] = <[String; 3]>::try_from(Db::open(&database()?)?.rows(LAST, 0)?.pop()?).ok()?;
+    let order = at.parse::<i64>().ok()?;
+    let settings = format!(r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{sender}");
+    let unlisted = crate::util::reg_u32(windows::Win32::System::Registry::HKEY_CURRENT_USER, &settings, "ShowInActionCenter") == Some(0);
+    Some(Newest { order, at: order / 10_000_000 - 11_644_473_600, xml, unlisted })
+}
 /// The official way, in case the other one stops working.
 fn ask(n: &UserNotification) -> Result<Note> {
     // Windows does not say who sent it when the program was not installed as a package.

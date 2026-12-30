@@ -232,6 +232,8 @@ computer and nothing else. It can be switched off, and leaves out what password 
 
 ## Known limits
 
+- Settings > Notifications > Show new ones > *Pill* hides the pop-ups of Windows, without changing its settings. Calls and alarms still show there, because the
+  pill has no buttons for them. It knows the pop-ups by their English name, so in other languages of Windows they stay.
 - Virtual desktops and Win+Tab stay with Windows.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs. Settings > General > Replace Task Manager > *Everywhere* sets up a
   small helper with administrator rights that passes them on, and opens the built-in task manager wherever that of Windows is asked for. Another choice

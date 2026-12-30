@@ -292,6 +292,8 @@ pub struct Alerts {
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
+    /// The pop-ups of Windows are hidden.
+    pub only_here: bool,
     /// Say so when the NVIDIA card wakes up on battery.
     pub gpu: bool,
 }
@@ -443,7 +445,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![], gpu: false }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![], only_here: false, gpu: false }
     }
 }
 impl Default for Rates {

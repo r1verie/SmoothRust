@@ -1129,6 +1129,7 @@ impl App {
                 self.dirty |= topic::PRIVACY;
             }
             Msg::Notes(e) => self.notes(e),
+            Msg::Banner => self.to.notes(notify::Cmd::Look),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
@@ -1551,6 +1552,14 @@ impl App {
         } else {
             keys::stop();
         }
+        self.mind_banners();
+    }
+    /// The pop-ups of Windows go only while the pill shows the same.
+    fn mind_banners(&self) {
+        let c = &self.st.cfg;
+        let ours = !self.run.trial && !self.run.hands_off && !self.off() && !self.game;
+        let on = ours && c.alerts.only_here && c.alerts.in_pill && c.reads_notifications() && !self.st.notes_denied;
+        os::banners::only_in_pill(on, || self.link.post(|()| Msg::Banner));
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
@@ -2189,9 +2198,14 @@ impl App {
             return;
         }
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Denied => {
+                self.st.notes_denied = true;
+                self.mind_banners();
+            }
             notify::Event::All(v, new) => {
-                self.st.notes_denied = false;
+                if std::mem::take(&mut self.st.notes_denied) {
+                    self.mind_banners();
+                }
                 self.st.notes = v;
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
@@ -2510,6 +2524,7 @@ impl App {
             self.st.notes.clear();
             self.st.notes_denied = false;
         }
+        self.mind_banners();
         if now.general.updates && !was.general.updates {
             self.later(Tick::Update, 0);
             self.after(Tick::Swap, 0);

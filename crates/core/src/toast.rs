@@ -26,6 +26,14 @@ pub fn lines(xml: &str) -> Vec<String> {
     }
     out
 }
+/// A call, an alarm or a reminder: it stays until somebody presses one of its buttons.
+pub fn needs_answer(xml: &str) -> bool {
+    let Some(rest) = xml.find("<toast").map(|i| &xml[i + 6..]) else { return false };
+    let tag = &rest[..end_of_tag(rest).unwrap_or(rest.len())];
+    let Some(value) = tag.find("scenario").and_then(|i| tag[i + 8..].trim_start().strip_prefix('=')) else { return false };
+    let value = value.trim_start().trim_start_matches(['"', '\'']).to_ascii_lowercase();
+    ["incomingcall", "alarm", "reminder"].iter().any(|s| value.starts_with(s))
+}
 /// A `>` inside of quotes does not end a tag.
 fn end_of_tag(s: &str) -> Option<usize> {
     let mut quote = None;
@@ -146,6 +154,16 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn calls_and_alarms_need_an_answer() {
+        for x in [r#"<toast launch="a>b" scenario="incomingCall"><visual/>"#, "<toast scenario = 'alarm'>", r#"<toast scenario="reminder" duration="long">"#] {
+            assert!(needs_answer(x), "{x}");
+        }
+        // The word in a message says nothing.
+        for x in ["<toast><visual><text>scenario=\"alarm\"</text></visual></toast>", r#"<toast scenario="default">"#, r#"<toast scenario="urgent">"#, "<toast>", ""] {
+            assert!(!needs_answer(x), "{x}");
+        }
+    }
     #[test]
     fn reads_the_words() {
         let xml = &r#"<toast launch="a>b"><visual><binding template="ToastGeneric"><text hint-maxLines="1"> Ola &amp; Jan </text><text/><text></text>

@@ -37,6 +37,8 @@ pub enum Msg {
     Gpu(Option<os::gpu::Gpu>),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
+    /// Windows wanted to show a notification.
+    Banner,
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats),
