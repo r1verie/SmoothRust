@@ -93,6 +93,20 @@ impl App {
     pub fn keep(&mut self, k: StashKind) {
         self.keep_as(k, None);
     }
+    /// A recording. It stays where it is; the list only knows about it.
+    pub fn keep_film(&mut self, k: StashKind, p: Picture) -> Option<u64> {
+        self.keep_as(k, Some(p));
+        self.st.stash.items.first().map(|i| i.id)
+    }
+    /// It waits in the pill like a screenshot, for a little longer.
+    pub fn offer_film(&mut self, id: u64) {
+        self.stop_flight();
+        if self.panel() == Some(&What::Shot) {
+            self.close(false);
+        }
+        self.st.shot = Some(Shot { id, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64) + AGAIN, away: false });
+        self.dirty |= topic::PILL | topic::NOTES;
+    }
     fn keep_as(&mut self, k: StashKind, p: Option<Picture>) {
         let gone = self.st.stash.push(k, util::now(), p);
         self.forget_pictures(gone);

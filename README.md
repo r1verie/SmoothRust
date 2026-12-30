@@ -117,6 +117,10 @@ Windows stay where they are, also under <kbd>Win</kbd>+<kbd>I</kbd>.
 settings, and press the keys. Those in use by Windows, Smooth Desktop or another program are not taken.
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files and pictures. Type to search, and <kbd>Enter</kbd> puts it right where you were typing.
+**Screen recorder.** Win+Shift+R, then drag over an area or choose Full screen; or type "record" in the search. The pill shows the
+time, with Pause and Stop, and then holds the video for you to drag into a chat. It is also in `Videos\Screen Recordings`. 30 or 60 frames per
+second, with the sound of the computer and, if you turn it on, the microphone (Settings > General).
+
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder.
 
 **Alt+Tab** shows live windows: type to filter, press a number to jump, <kbd>Delete</kbd> to close. **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app,

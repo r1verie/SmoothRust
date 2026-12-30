@@ -75,9 +75,14 @@ impl StashItem {
     pub fn face(&self) -> Option<&str> {
         match &self.kind {
             StashKind::Image(p) => Some(p),
+            StashKind::Files(f) if self.film() => f.first().map(String::as_str),
             StashKind::Files(f) => f.iter().find(|f| is_picture(f)).map(String::as_str),
             _ => None,
         }
+    }
+    /// A recording of the screen: a file with a size like a picture.
+    pub fn film(&self) -> bool {
+        self.picture.is_some() && matches!(self.kind, StashKind::Files(_))
     }
     pub fn shot(&self) -> bool {
         self.picture.is_some_and(|p| p.shot)
@@ -108,7 +113,7 @@ impl StashItem {
     pub fn is(&self, s: Sort) -> bool {
         match s {
             Sort::All => true,
-            Sort::Pictures => self.face().is_some(),
+            Sort::Pictures => self.face().is_some() && !self.film(),
             Sort::Texts => matches!(self.kind, StashKind::Text(_) | StashKind::Code { .. }),
             Sort::Files => matches!(self.kind, StashKind::Files(_)),
         }
@@ -122,7 +127,9 @@ impl StashItem {
             StashKind::Code { code, from } => format!("{code}\n{from}\ncode\n{}", tr("Code")),
             StashKind::Image(_) => String::new(),
         };
-        if self.face().is_some() {
+        if self.film() {
+            t += "\nrecording\nvideo";
+        } else if self.face().is_some() {
             t += &format!("\npicture\n{}", tr("Picture"));
         }
         if self.shot() {
@@ -338,6 +345,16 @@ mod tests {
         assert!(s.push(image(3), 3, big).is_empty(), "what is pinned does not count");
         assert_eq!(s.push(image(4), 4, big), ["2.png"]);
         assert_eq!(s.push(image(5), 5, Some(Picture { bytes: Stash::PICTURE_BYTES * 2, ..SHOT })), ["3.png", "4.png"], "the newest stays, whatever it weighs");
+    }
+    #[test]
+    fn a_recording_is_a_file_with_a_picture() {
+        let mut s = Stash::default();
+        s.push(StashKind::Files(vec![r"D:\Videos\Recording 1.mp4".into()]), 1, Some(Picture { w: 1920, h: 1080, bytes: 5, shot: false }));
+        let i = &s.items[0];
+        assert!(i.film() && !i.shot() && i.is(Sort::Files) && !i.is(Sort::Pictures));
+        assert_eq!(i.face(), Some(r"D:\Videos\Recording 1.mp4"));
+        assert_eq!((s.find("video", Sort::All).len(), s.find("picture", Sort::All).len()), (1, 0));
+        assert!(s.clear().is_empty(), "the file is the user's and stays");
     }
     #[test]
     fn a_picture_stays_a_screenshot() {

@@ -1150,6 +1150,7 @@ impl App {
                 }
                 self.choose(if back { -1 } else { 1 });
             }
+            Key::Record => self.act(Act::Record(true), self.keyboard()),
             Key::Own(k) => self.own_key(k, self.keyboard()),
             Key::Recorded(k) => self.recorded(k),
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),

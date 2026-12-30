@@ -135,7 +135,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
-            Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
+            Pill::Shot => (super::clips::shot_name(st).into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
@@ -646,6 +646,45 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(8.0);
         }
+        Pill::Record => {
+            use crate::record::Stage;
+            let Some(r) = &st.rec else { return };
+            f.gap(18.0);
+            let light = if r.stage == Stage::Running { c.bad } else { c.faint };
+            f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 5.0, light));
+            f.gap(10.0);
+            let words = match r.stage {
+                Stage::Starting => own("Starting…"),
+                Stage::Saving => own("Saving…"),
+                Stage::Running | Stage::Paused => "",
+            };
+            if words.is_empty() {
+                let t = countdown(r.time().as_secs() as i64);
+                let like: String = t.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect();
+                f.sized(&t, &like, 15.0, 600, c.text);
+                f.gap(8.0);
+                f.text(if r.stage == Stage::Paused { tr("Paused") } else { own("Recording") }, 12.5, 400, c.dim);
+                f.gap(10.0);
+                let paused = r.stage == Stage::Paused;
+                f.add(30.0, |ui, r| {
+                    let (gl, l) = if paused { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
+                    ui.icon_button(r.center(30.0, 30.0), gl, l, Act::RecordPause);
+                });
+                f.gap(6.0);
+            } else {
+                f.text(words, 13.5, 600, c.text);
+                f.gap(10.0);
+            }
+            if r.stage == Stage::Saving {
+                return f.gap(8.0);
+            }
+            f.add(30.0, |ui, r| {
+                let r = r.center(30.0, 30.0);
+                ui.p.fill(r.center(11.0, 11.0), 2.5, c.bad);
+                ui.spot(r, own("Stop recording"), r.h / 2.0, Act::RecordStop);
+            });
+            f.gap(9.0);
+        }
         Pill::Toast => {
             let Some(Toast { note: n, .. }) = &st.toast else { return };
             f.gap(16.0);
@@ -683,7 +722,7 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(11.0);
-            let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
+            let (title, sub) = (super::clips::shot_name(st), tr("Drag it anywhere"));
             let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
             f.add(w, |ui, r| {
                 ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);

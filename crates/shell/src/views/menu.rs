@@ -175,7 +175,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             if v.last().is_some_and(|l| l.is_some()) {
                 v.push(None);
             }
-            v.push(bad(g::DELETE, tr("Delete"), Act::StashDelete(*id)));
+            if x.film() {
+                v.push(i(g::CLOSE, own("Remove from the list"), Act::StashDelete(*id)));
+                v.push(bad(g::DELETE, own("Delete the video"), Act::FilmDelete(*id)));
+            } else {
+                v.push(bad(g::DELETE, tr("Delete"), Act::StashDelete(*id)));
+            }
             v
         }
     }

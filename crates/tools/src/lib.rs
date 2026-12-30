@@ -10,6 +10,7 @@ mod gui;
 mod look_order;
 pub mod notepad;
 pub mod player;
+pub mod record;
 pub mod regedit;
 mod regperm;
 mod regsearch;

@@ -20,7 +20,8 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
         return apps::preview(p, 256);
     }
     if let Some(p) = key.strip_prefix(BIG) {
-        return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, 256));
+        let film = p.to_lowercase().ends_with(".mp4");
+        return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, if film { crate::jobs::BIG as i32 } else { 256 }));
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();

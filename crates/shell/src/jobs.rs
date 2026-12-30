@@ -49,6 +49,10 @@ pub enum Msg {
     /// How much memory the cleaning gave.
     Freed(u64),
     Copied(Copied),
+    /// From the recorder, with a picture of what it made.
+    Recorder(crate::record::News, Option<Pixels>),
+    /// Whether this recording is in the Recycle Bin now.
+    FilmGone(u64, bool),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
     /// It has been let go; `true` when somebody took it.

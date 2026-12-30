@@ -14,6 +14,7 @@ mod layout;
 mod overlay;
 mod parts;
 mod pick;
+mod record;
 mod render;
 mod search;
 mod state;
@@ -80,6 +81,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        record::FLAG => record::be(&args[1..]),
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--restore" => {

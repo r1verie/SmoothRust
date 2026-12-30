@@ -54,7 +54,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Find => tr("Quick search").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
-        What::Shot => tr("Screenshot").into(),
+        What::Shot => clips::shot_name(st).into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),

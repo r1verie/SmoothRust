@@ -130,7 +130,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
-        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
+        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" | "film" | "pill-film" => {
             copy(st);
             if name.ends_with("pictures") {
                 st.sort = Sort::Pictures;
@@ -146,7 +146,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.selected = st.newest();
             match name {
                 "shot" => What::Shot,
-                "pill-shot" => {
+                "film" => {
+                    film(st);
+                    What::Shot
+                }
+                "pill-shot" | "pill-film" => {
+                    if name == "pill-film" {
+                        film(st);
+                    }
                     (st.track, st.code) = (None, None);
                     What::Island(Island::Pill)
                 }
@@ -242,6 +249,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
+                    "record" => st.rec = Some(crate::record::Rec::new(crate::record::Stage::Running, Duration::from_secs(72))),
+                    "paused" => st.rec = Some(crate::record::Rec::new(crate::record::Stage::Paused, Duration::from_secs(3725))),
+                    "saving" => st.rec = Some(crate::record::Rec::new(crate::record::Stage::Saving, Duration::from_secs(72))),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
@@ -257,6 +267,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// The screenshot on offer is a recording.
+fn film(st: &mut State) {
+    let Some(id) = st.shot.map(|s| s.id) else { return };
+    if let Some(i) = st.stash.items.iter_mut().find(|i| i.id == id) {
+        if let StashKind::Image(p) = &i.kind {
+            i.kind = StashKind::Files(vec![p.clone()]);
+        }
+    }
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.
@@ -690,7 +710,7 @@ mod tests {
         };
         let gfx = Gfx::new().unwrap();
         let sh = &gfx.shared;
-        let mut names: Vec<String> = "home home-exact month notes start search search:file search-many code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-music"
+        let mut names: Vec<String> = "home home-exact month notes start search search:file search-many code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-record pill-paused pill-saving pill-film film pill-music"
             .split(' ')
             .map(String::from)
             .collect();

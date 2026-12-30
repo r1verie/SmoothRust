@@ -5,7 +5,7 @@ use crate::icons::BIG;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::{Align, TextStyle};
-use smooth_core::i18n::{plural, tr};
+use smooth_core::i18n::{own, plural, tr};
 use smooth_core::stash::{Sort, StashItem, StashKind};
 use smooth_core::{rect, Rect};
 
@@ -231,6 +231,7 @@ pub fn about(i: &StashItem) -> String {
             n if n > 60 && i.link().is_none() => plural(n as u64, "character", "characters"),
             _ => String::new(),
         },
+        StashKind::Files(_) if i.film() => i.picture.map_or(String::new(), |p| format!("{} × {}", p.w, p.h)),
         StashKind::Files(f) => f.first().and_then(|f| f.rsplit_once(['\\', '/'])).map(|(dir, _)| base(dir).to_string()).unwrap_or_default(),
     }
 }
@@ -371,6 +372,10 @@ const SHOT_W: f32 = 380.0;
 const SHOT_PAD: f32 = 10.0;
 const SHOT_FOOT: f32 = 40.0;
 
+/// What the pill has on offer: a screenshot, or a recording.
+pub fn shot_name(st: &State) -> &'static str {
+    if shot_item(st).is_some_and(StashItem::film) { own("Recording") } else { tr("Screenshot") }
+}
 fn shot_item(st: &State) -> Option<&StashItem> {
     st.stash.get(st.shot?.id)
 }
@@ -393,18 +398,23 @@ pub fn shot(ui: &mut Ui) {
         let r = a.center(w * k, h * k);
         ui.p.image(&b, r, if r.h > a.h - 2.0 && r.w > a.w - 2.0 { 18.0 } else { 6.0 }, 1.0);
     }
-    let s = ui.spot(a, &format!("{}: {}", tr("Screenshot"), tr("Draw on it")), 18.0, Act::Edit(p.into()));
+    let film = i.film();
+    if film {
+        let r = a.center(52.0, 52.0);
+        ui.p.fill(r, 26.0, smooth_core::color::Color::BLACK.alpha(0.55));
+        ui.sign(g::PLAY, r, 20.0, smooth_core::color::Color::WHITE);
+    }
+    let (what, act) = if film { (tr("Play"), Act::Url(p.into())) } else { (tr("Draw on it"), Act::Edit(p.into())) };
+    let s = ui.spot(a, &format!("{}: {what}", shot_name(st)), 18.0, act);
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);
     // Light over it would only dull the picture.
     s.glow = None;
     let keep = if i.pinned { (g::UNPIN, tr("Unpin")) } else { (g::PIN, tr("Keep")) };
-    for (glyph, label, act) in [
-        (g::DELETE, tr("Delete"), Act::StashDelete(i.id)),
-        (keep.0, keep.1, Act::StashPin(i.id)),
-        (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
-        (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
-    ] {
+    // A recording is a file of the user's: nothing here deletes it.
+    let first = if film { (g::COPY, tr("Copy"), Act::StashCopy(i.id)) } else { (g::DELETE, tr("Delete"), Act::StashDelete(i.id)) };
+    let last = if film { (g::PLAY, tr("Play"), Act::Url(p.into())) } else { (g::EDIT, tr("Draw on it"), Act::Edit(p.into())) };
+    for (glyph, label, act) in [first, (keep.0, keep.1, Act::StashPin(i.id)), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())), last] {
         ui.icon_button(foot.cut_right(36.0).center(32.0, 32.0), glyph, label, act);
     }
     foot.cut_left(8.0);

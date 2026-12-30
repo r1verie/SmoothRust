@@ -129,6 +129,23 @@ pub struct Config {
     pub rates: Rates,
     pub unplugged: Unplugged,
     pub keys: Keys,
+    pub record: Record,
+}
+
+/// The screen recorder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Record {
+    /// Pictures a second: 30 or 60.
+    pub fps: u32,
+    /// What the computer plays.
+    pub sound: bool,
+    pub microphone: bool,
+}
+impl Default for Record {
+    fn default() -> Self {
+        Self { fps: 60, sound: true, microphone: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -144,6 +161,8 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Win+Shift+R records the screen.
+    pub record_key: bool,
     /// Folders and Win+E open the file manager in here.
     #[serde(alias = "own_apps")]
     pub own_files: bool,
@@ -352,6 +371,7 @@ impl Default for General {
             alt_tab: true,
             media_keys: true,
             clips_key: true,
+            record_key: true,
             own_files: true,
             own_tasks: true,
             own_pictures: true,
@@ -479,6 +499,7 @@ impl Config {
             rates: section(&t, "rates"),
             unplugged: section(&t, "unplugged"),
             keys: section(&t, "keys"),
+            record: section(&t, "record"),
         };
         c.repair();
         c

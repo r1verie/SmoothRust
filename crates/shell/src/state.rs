@@ -176,12 +176,18 @@ pub enum Act {
     Focus,
     TimerPause,
     TimerStop,
+    /// Record a whole screen, or an area that is asked for. Ends a recording that runs.
+    Record(bool),
+    RecordPause,
+    RecordStop,
     Tab(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
     StashPin(u64),
     StashDelete(u64),
+    /// A recording and its file, which goes to the Recycle Bin.
+    FilmDelete(u64),
     StashClear,
     Sort(Sort),
     /// Draw on a picture.
@@ -319,6 +325,7 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    Record,
     Toast,
     Shot,
     Code,
@@ -408,6 +415,8 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    /// The recording of the screen.
+    pub rec: Option<crate::record::Rec>,
 
     // The interface itself.
     pub tab: Tab,
@@ -507,6 +516,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            rec: None,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
@@ -614,6 +624,9 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.rec.is_some() {
+            // Its buttons stay where they are, and messages out of the picture.
+            Pill::Record
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot

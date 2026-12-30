@@ -229,6 +229,10 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            l.section(own("Screen recorder"));
+            l.pick(own("Frames per second"), own("60 is smoother, 30 makes files half the size"), picks!(cfg.record.fps, record.fps; "30" => 30, "60" => 60));
+            l.toggle(own("Record the sound"), own("What the computer plays"), cfg.record.sound, |c| c.record.sound ^= true);
+            l.toggle(own("Record the microphone"), own("Your voice, and what is heard around you"), cfg.record.microphone, |c| c.record.microphone ^= true);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
@@ -411,6 +415,7 @@ fn rows(l: &mut List, p: Page) {
                 cfg.general.clips_key,
                 |c| c.general.clips_key ^= true,
             );
+            l.toggle("Win+Shift+R", own("Record the screen; once more to stop"), cfg.general.record_key, |c| c.general.record_key ^= true);
             l.section(tr("All shortcuts"));
             for (k, t) in [
                 ("Win", tr("Start and search")),

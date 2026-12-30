@@ -183,6 +183,8 @@ pub struct App {
     pub shown: Shown,
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
+    /// Where the recorder listens. Without it, it finishes its file and ends.
+    pub recorder: Option<std::process::ChildStdin>,
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
@@ -335,6 +337,7 @@ impl App {
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
+            recorder: None,
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -610,6 +613,9 @@ impl App {
         } else if home && playing {
             self.after(Tick::Second, 1000);
         }
+        if let Some(r) = self.st.rec.as_ref().filter(|r| r.stage == crate::record::Stage::Running) {
+            self.after(Tick::Second, 1002 - r.time().subsec_millis() as u64);
+        }
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
@@ -713,7 +719,7 @@ impl App {
             }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
-                if self.soft {
+                if left_alone(self.soft, self.shown.menu.is_some()) {
                     self.close(false);
                 }
             }
@@ -931,6 +937,7 @@ impl App {
             Ev::Ending => {
                 self.screen_time();
                 self.save();
+                self.record_stop();
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Above(k) => {
@@ -1180,6 +1187,8 @@ impl App {
                 self.dirty |= topic::STATS;
             }
             Msg::Copied(c) => self.copied(c),
+            Msg::Recorder(news, small) => self.recorder_says(news, small),
+            Msg::FilmGone(id, gone) => self.film_gone(id, gone),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {
@@ -1525,6 +1534,7 @@ impl App {
         keys::FILES.store(on && g.own_files, Relaxed);
         keys::TASKS.store(on && g.own_tasks, Relaxed);
         keys::FIND.store(on && g.find_key, Relaxed);
+        keys::RECORDER.store(on && g.record_key, Relaxed);
         keys::DESK.store(on && g.own_desktop && !self.game, Relaxed);
         let own = if on { crate::hotkeys::codes(&self.st.cfg.keys.own) } else { vec![] };
         let own_keys = !own.is_empty() || self.st.recording.is_some();
@@ -2109,6 +2119,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.show_focus(None);
         self.soft = false;
+        self.cancel(Tick::Unhover);
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
@@ -2133,6 +2144,10 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
+            if self.soft {
+                // What it belonged to waited for it. The pointer may still be there, or on its way back.
+                self.after(Tick::Unhover, 1200);
+            }
             self.show_focus(None);
             self.dirty |= topic::VIEW;
         }
@@ -2462,7 +2477,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.own_files, g.own_tasks, g.own_desktop, g.own_pictures, g.own_texts), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            ((g.own_files, g.own_tasks, g.own_desktop, g.own_pictures, g.own_texts), (g.find_key, g.record_key), g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if was.keys != now.keys {
             self.take_keys();
@@ -2641,9 +2656,23 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+/// Whether what opened by pointing at it closes now that the pointer has left. Its menu lies beside it: whoever goes there
+/// has not left.
+fn left_alone(soft: bool, menu: bool) -> bool {
+    soft && !menu
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_stays_while_its_menu_is_open() {
+        assert!(left_alone(true, false));
+        assert!(!left_alone(true, true));
+        // What was opened with a click never goes because the pointer left.
+        assert!(!left_alone(false, false) && !left_alone(false, true));
+    }
 
     #[test]
     fn a_player_goes_with_its_window() {

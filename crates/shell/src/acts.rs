@@ -194,6 +194,10 @@ impl App {
                 self.dirty |= topic::TIMER;
             }
 
+            Act::Record(area) => self.record_screen(area),
+            Act::RecordPause => self.record_pause(),
+            Act::RecordStop => self.record_stop(),
+
             Act::Tab(t) => {
                 self.set_field(None);
                 self.st.tab = t;
@@ -209,6 +213,7 @@ impl App {
                 }
                 self.forget_pictures(vec![]);
             }
+            Act::FilmDelete(id) => self.film_delete(id),
             Act::StashDelete(id) => {
                 let gone = self.st.stash.remove(id);
                 self.forget_pictures(gone);
