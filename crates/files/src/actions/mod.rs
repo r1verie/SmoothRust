@@ -25,7 +25,36 @@ pub(super) fn is_pic(p: &std::path::Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff", "webp", "heic", "avif"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// Opens the window of Settings and one of Explorer, or not. By hand.
+#[cfg(test)]
+#[test]
+#[ignore]
+fn properties_of_this_pc_open() {
+    properties(&PathBuf::from(THIS_PC_NS));
+    std::thread::sleep(std::time::Duration::from_secs(2));
+}
+
+/// What stands for the properties of `path` in the settings of Windows. Asked for those of This PC, the Shell opens this
+/// page and leaves a window of Explorer beside it.
+fn properties_page(path: &Path) -> Option<&'static str> {
+    is_this_pc_address(&path.to_string_lossy()).then_some("ms-settings:about")
+}
+
+#[cfg(test)]
+#[test]
+fn only_this_pc_has_its_properties_in_the_settings() {
+    assert_eq!(properties_page(Path::new(THIS_PC_NS)), Some("ms-settings:about"));
+    assert_eq!(properties_page(Path::new(THIS_PC)), Some("ms-settings:about"));
+    for other in [NETWORK, r"C:\", r"C:\Users"] {
+        assert_eq!(properties_page(Path::new(other)), None, "{other}");
+    }
+}
+
 pub(super) fn properties(path: &PathBuf) {
+    if let Some(page) = properties_page(path) {
+        unsafe { ShellExecuteW(std::ptr::null_mut(), w("open").as_ptr(), w(page).as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOW) };
+        return;
+    }
     let (f, v) = (w(&path.to_string_lossy()), w("properties"));
     // The verb below fails for the folder of the user ("Unspecified error"); this way opens the same window for it too.
     if unsafe { windows_sys::Win32::UI::Shell::SHObjectProperties(std::ptr::null_mut(), windows_sys::Win32::UI::Shell::SHOP_FILEPATH as u32, f.as_ptr(), std::ptr::null()) } != 0 {

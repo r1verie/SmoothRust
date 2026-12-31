@@ -10,7 +10,9 @@ use windows::Win32::Foundation::{POINT as Point, PROPERTYKEY};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IServiceProvider};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, IAccessible};
-use windows::Win32::UI::Shell::{FOLDERFLAGS, FVM_ICON, FWF_AUTOARRANGE, FWF_NOICONS, FWF_SNAPTOGRID, IFolderView2, IShellBrowser, IShellItem, IShellItemArray, IShellView, IShellWindows, SID_STopLevelBrowser, SIGDN_FILESYSPATH, SORTCOLUMN, SORT_ASCENDING, SORT_DESCENDING, SVGIO_ALLVIEW, SVGIO_SELECTION, SVSI_DESELECTOTHERS, SVSI_EDIT, SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_POSITIONITEM, SVSI_SELECT, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows};
+use windows::Win32::UI::Shell::{FOLDERFLAGS, FVM_ICON, FWF_AUTOARRANGE, FWF_NOICONS, FWF_SNAPTOGRID, IFolderView2, IShellBrowser, IShellItem, IShellItemArray, IShellView, IShellWindows, SID_STopLevelBrowser, SIGDN_DESKTOPABSOLUTEPARSING as SIGDN_ADDRESS, SIGDN_FILESYSPATH, SORTCOLUMN, SORT_ASCENDING, SORT_DESCENDING, SVGIO_ALLVIEW, SVGIO_SELECTION, SVSI_DESELECTOTHERS, SVSI_EDIT, SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_POSITIONITEM, SVSI_SELECT, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows};
+
+mod special;
 
 pub(crate) const ARG: &str = "--on-desktop";
 const CLASS: &str = "SmoothDeskHost";
@@ -231,9 +233,15 @@ unsafe fn menu(h: HWND, at: Option<POINT>) {
         ClientToScreen(d.list, &mut p);
         p
     });
-    let Some(paths) = paths else { return d.windows_menu(at) };
+    let special = if paths.is_none() { d.special() } else { None };
+    if paths.is_none() && special.is_none() { return d.windows_menu(at) }
     winrust_common::fg::force(h);
-    if paths.is_empty() { background(h, &d, at); } else { item_menu(h, &dir(), &paths, Some(at)); }
+    match (paths, special) {
+        (Some(p), _) if p.is_empty() => background(h, &d, at),
+        (Some(p), _) => item_menu(h, &dir(), &p, Some(at)),
+        (None, Some(icon)) => d.special_menu(h, icon, at),
+        (None, None) => {}
+    }
     // the desktop has the keyboard again, unless something came up
     if GetForegroundWindow() == h { SetForegroundWindow(GetAncestor(d.list, GA_ROOT)); }
 }
