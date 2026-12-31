@@ -58,6 +58,7 @@ pub(super) fn click(x: i32, y: i32, cw: i32, ch: i32) -> Option<Act> {
             Row::Item(_, _, Cmd::BtDevice(id)) if x >= col(cw, a.dpi).1 - p(18 + SIDE_BTN + 6) => Some(Act::Cmd(Cmd::BtRemove(id.clone()))),
             Row::Item(_, _, cmd) => Some(Act::Cmd(cmd.clone())),
             Row::Arrange(_) => Some(Act::Arr(x, y)),
+            Row::Walls(..) => wall::gallery::at(a, cw, x, y).map(|p| Act::Cmd(Cmd::WallSet(p.path.clone()))),
             Row::Toggle { key, name, on_when, default, .. } => {
                 let on = is_on(sys::dword(HKEY_CURRENT_USER, key, name), *on_when, *default);
                 Some(Act::Flip(key, name, if on { 1 - on_when } else { *on_when }))

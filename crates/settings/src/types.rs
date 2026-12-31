@@ -35,6 +35,8 @@ pub(crate) enum Row {
     Optional(Cmd, String, bool),
     /// One of the four slots of the wallpaper's picture, drawn like `Arrange`.
     Preview(u8),
+    /// A line of the pictures in the chosen folder, in one of its `gallery::LINE_ROWS` rows.
+    Walls(Vec<crate::wall::gallery::Pic>, u8),
     Hint(Box<Row>, String),
 }
 /// What a slider sets.
@@ -143,6 +145,10 @@ pub(crate) enum Cmd {
     /// The Debloat page: picks a switch, does what is picked, picks everything to go back.
     DebloatPick(&'static str), DebloatApply, DebloatBack,
     Wallpaper, LockWallpaper, LockFromDesktop,
+    /// Another folder of pictures; all of them, or only the first again.
+    WallFolder, WallAll,
+    /// This picture on the desktop.
+    WallSet(std::path::PathBuf),
     /// Opens a site with free wallpapers in the browser.
     WallpaperSite(&'static str),
     /// Opens Windows' own page of default apps, at this registered app or at the top; `true`: it is already the default.

@@ -159,6 +159,20 @@ pub fn set(path: &str) -> bool {
     unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, w.as_ptr() as *mut _, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != 0 }
 }
 
+/// This picture on every screen, in place of a slideshow, a video or a screen's own picture. It needs no Explorer. One that the
+/// desktop could not paint is refused: it would leave it black.
+pub fn everywhere(path: &str) -> std::io::Result<()> {
+    if !readable(Path::new(path)) {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    if !set(path) {
+        return Err(std::io::Error::last_os_error());
+    }
+    crate::live_wallpaper::off();
+    end_slideshow();
+    clear_screens()
+}
+
 /// Changes when another picture is chosen or the current one is rewritten.
 pub fn stamp() -> (Option<PathBuf>, Option<SystemTime>) {
     let src = source();

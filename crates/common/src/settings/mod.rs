@@ -165,6 +165,18 @@ pub fn open(uri: &str) {
     open_with(uri, !native());
 }
 
+/// "Personalize" of the desktop. Windows' own page cannot change the picture without Explorer: there it is our page of wallpapers.
+pub fn personalize() {
+    if crate::permanent::active() {
+        if let Ok(me) = std::env::current_exe() {
+            if Command::new(me).args(["--settings", "wallpaper"]).stdin(Stdio::null()).spawn().is_ok() {
+                return;
+            }
+        }
+    }
+    open("ms-settings:personalization");
+}
+
 /// Windows' own Settings at `uri`, whatever the "Win+I opens" choice is.
 pub fn open_native(uri: &str) {
     open_with(uri, false);

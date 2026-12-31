@@ -46,7 +46,7 @@ pub(super) unsafe fn paint_rows(mem: HDC, a: &App, t: Theme, view: RECT, scroll:
             }
             let first = i == 0 || heads[i - 1];
             glass::with_canvas(mem, |g| {
-                if !first && !matches!(row, Row::Arrange(1..) | Row::Preview(1..) | Row::Detail(_)) {
+                if !first && !matches!(row, Row::Arrange(1..) | Row::Preview(1..) | Row::Walls(..) | Row::Detail(_)) {
                     glass::fill_rounded_on(g, RECT { bottom: r.top + 1, ..inner }, t.fg, 0.09, 0);
                 }
                 if found == Some(i) {
@@ -184,6 +184,7 @@ pub(super) unsafe fn paint_rows(mem: HDC, a: &App, t: Theme, view: RECT, scroll:
                     preview_picture(mem, RECT { left: mid - w / 2, top: top + p(10), right: mid - w / 2 + w, bottom: top + p(10) + h }, rd(12), (path.as_deref(), mtime));
                     RestoreDC(mem, sv);
                 }
+                Row::Walls(line, k) => wall::gallery::paint(mem, ink, r, line, *k, &t, a.dpi),
                 Row::Arrange(k) => {
                     // the whole picture is drawn in every slot, clipped to it: scrolling shows the right part of it
                     let top = r.top - p(ROW_H * *k as i32);

@@ -121,6 +121,7 @@ pub(super) unsafe fn preview_picture(dc: HDC, r: RECT, d: i32, (path, mtime): So
 
 /// Releases the cached picture of the window when it closes.
 pub(crate) fn clear_caches() {
+    wall::gallery::clear();
     if let Some((_, bmp)) = WALL.take() {
         unsafe { DeleteObject(bmp as _) };
     }

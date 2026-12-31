@@ -131,6 +131,9 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     Cmd::PickUpdate(id) => wu::pick(&id),
                     Cmd::PickAllUpdates => wu::pick_all(),
                     Cmd::Wallpaper => backdrop::choose(hwnd),
+                    Cmd::WallFolder => wall::gallery::choose(hwnd),
+                    Cmd::WallAll => wall::gallery::toggle_all(),
+                    Cmd::WallSet(path) => wall::gallery::set(path),
                     Cmd::LockWallpaper => wall::lock::choose(hwnd),
                     Cmd::LockFromDesktop => wall::lock::set_from_desktop(),
                     Cmd::WallpaperSite(url) => wall::link::open_site(url),
@@ -138,7 +141,7 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     Cmd::DefaultApps(app, _) => default_apps::open(app),
                     Cmd::Defender(args) => security::defender(args.iter().map(|a| a.to_string()).collect()),
                     Cmd::ScanFolder => {
-                        if let Some(folder) = sys::pick_folder(hwnd) {
+                        if let Some(folder) = sys::pick_folder_from(hwnd, None) {
                             security::defender(["-Scan", "-ScanType", "3", "-File"].iter().map(|a| a.to_string()).chain([folder]).collect());
                         }
                     }

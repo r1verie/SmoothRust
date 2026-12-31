@@ -10,7 +10,7 @@ use windows_sys::Win32::{
         WindowsAndMessaging::*,
     },
 };
-use winrust_common::{live_wallpaper, shortcuts::{self, Action}, t, wallpaper};
+use winrust_common::{shortcuts::{self, Action}, t, wallpaper};
 
 /// The file on screen. The previous picture stays there while the next one decodes: nothing may be done with one not shown yet.
 fn shown() -> Option<PathBuf> {
@@ -60,12 +60,7 @@ pub(crate) fn file(hwnd: HWND, act: KeyAction) {
 
 /// The desktop's background on every screen, as Rust Explorer's menu sets it.
 fn background(path: &str) -> std::io::Result<()> {
-    if !wallpaper::set(path) {
-        return Err(std::io::Error::last_os_error());
-    }
-    live_wallpaper::off();
-    wallpaper::end_slideshow();
-    wallpaper::clear_screens()
+    wallpaper::everywhere(path)
 }
 
 /// `lp`: the screen point, or -1 from the keyboard (the middle of the window then).

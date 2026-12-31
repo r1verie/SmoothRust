@@ -254,6 +254,36 @@ fn landscape(cw: i32, dpi: i32, left: i32, column_end: i32, title: i32) -> Optio
 mod tests {
     use super::*;
 
+    /// A picture of the Wallpapers page, for looking at it: GALLERY = a folder, OUT = a .bmp. Nothing is set or shown.
+    #[test]
+    #[ignore]
+    fn picture_of_the_wallpapers_page() {
+        use windows_sys::Win32::Graphics::GdiPlus::*;
+        let (dir, out) = (std::env::var("GALLERY").unwrap(), std::env::var("OUT").unwrap());
+        unsafe {
+            let (mut token, mut input): (usize, GdiplusStartupInput) = (0, std::mem::zeroed());
+            input.GdiplusVersion = 1;
+            GdiplusStartup(&mut token, &input, null_mut());
+            let dpi: i32 = std::env::var("DPI").map_or(96, |d| d.parse().unwrap());
+            let (w, h) = (1010 * dpi / 96, 1250 * dpi / 96);
+            wall::gallery::show(std::path::PathBuf::from(dir));
+            let pages = pages_for(|i| i == WALL_PAGE);
+            APP.with_borrow_mut(|a| (a.pages, a.page, a.dpi) = (pages, WALL_PAGE, dpi));
+            let screen = GetDC(null_mut());
+            let (dc, bmp) = (CreateCompatibleDC(screen), CreateCompatibleBitmap(screen, w, h));
+            SelectObject(dc, bmp);
+            let rc = RECT { left: 0, top: 0, right: w, bottom: h };
+            for _ in 0..12 {
+                render(null_mut(), dc, rc, false, None); // the entrance of the page, and the pictures come one by one
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            let mut img = null_mut();
+            GdipCreateBitmapFromHBITMAP(bmp, null_mut(), &mut img);
+            let png = windows_sys::core::GUID::from_u128(0x557cf406_1a04_11d3_9a73_0000f81ef32e);
+            assert_eq!(GdipSaveImageToFile(img as _, wide(&out).as_ptr(), &png, null()), 0);
+        }
+    }
+
     #[test]
     fn art_reaches_the_client_edge_without_stretching_or_covering_the_caption() {
         for dpi in [96, 110, 120, 144, 168, 192, 240] {

@@ -6,6 +6,7 @@ use std::{io::{ErrorKind, Write}, path::{Path, PathBuf}};
 
 mod address;
 mod download;
+pub(super) mod gallery;
 mod image;
 pub(super) mod link;
 pub(super) mod lock;

@@ -118,20 +118,25 @@ pub fn pick_color(owner: HWND, start: u32) -> Option<u32> {
     (unsafe { ChooseColorW(&mut cc) } != 0).then_some(cc.rgbResult)
 }
 
-/// Windows' folder dialog. None when cancelled or what was picked is not a folder on disk.
-pub fn pick_folder(owner: HWND) -> Option<String> {
-    use windows_sys::Win32::UI::Shell::{BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW};
-    let mut info: BROWSEINFOW = unsafe { std::mem::zeroed() };
-    info.hwndOwner = owner;
-    info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-    let mut path = [0u16; 260];
+/// Windows' folder dialog, at `start`. None when cancelled or what was picked is not a folder on disk.
+pub fn pick_folder_from(owner: HWND, start: Option<&std::path::Path>) -> Option<String> {
+    use windows::{
+        Win32::{
+            System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
+            UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH},
+        },
+        core::HSTRING,
+    };
     unsafe {
-        let item = SHBrowseForFolderW(&info);
-        if item.is_null() {
-            return None;
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        if let Some(item) = start.filter(|d| d.is_dir()).and_then(|d| SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(d), None).ok()) {
+            let _ = dialog.SetFolder(&item);
         }
-        let ok = SHGetPathFromIDListW(item, path.as_mut_ptr()) != 0;
-        windows_sys::Win32::System::Com::CoTaskMemFree(item as _);
-        ok.then(|| String::from_utf16_lossy(&path[..path.iter().position(|&c| c == 0).unwrap_or(0)]))
+        dialog.Show(Some(windows::Win32::Foundation::HWND(owner))).ok()?;
+        let path = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as _));
+        text
     }
 }

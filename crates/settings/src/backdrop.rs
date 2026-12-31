@@ -1,4 +1,5 @@
 //! The desktop background's picture, on every display or on one of them, through Windows' own `IDesktopWallpaper`.
+//! That is a part of Explorer. Without it the picture is set as our desktop does it.
 //! What Windows says is kept until the page opens again or something changes: rows ask at every paint.
 use super::*;
 use std::{path::PathBuf, sync::{Mutex, atomic::{AtomicUsize, Ordering::Relaxed}}, time::SystemTime};
@@ -9,7 +10,7 @@ use windows::{
     },
     core::{HSTRING, PCWSTR, PWSTR},
 };
-use winrust_common::wallpaper::Fit;
+use winrust_common::{live_wallpaper, permanent, wallpaper::{self, Fit}};
 
 /// A display: how Windows names it here, its size, and its picture.
 #[derive(Clone, Debug)]
@@ -48,7 +49,20 @@ unsafe fn take(p: PWSTR) -> String {
     }
 }
 
+/// The same without Explorer.
+fn look_ourselves() -> Seen {
+    let screens = live_wallpaper::displays().into_iter().map(|d| Screen {
+        size: (d.rect.2 - d.rect.0, d.rect.3 - d.rect.1),
+        picture: wallpaper::screen_stamp(&d.key).0,
+        id: d.key,
+    });
+    Seen { screens: screens.collect(), fit: Some(wallpaper::fit()) }
+}
+
 fn look() -> windows::core::Result<Seen> {
+    if permanent::active() {
+        return Ok(look_ourselves());
+    }
     let d = desktop()?;
     let mut seen = Seen::default();
     unsafe {
@@ -140,7 +154,8 @@ fn fit_text() -> String {
 /// Applies entry `i` of `fit_choices()`.
 pub fn pick_fit(i: usize) {
     let Some(f) = FITS.get(i) else { return };
-    if desktop().and_then(|d| unsafe { d.SetPosition(f.1) }).is_err() {
+    let done = if permanent::active() { wallpaper::set_fit(f.0) } else { desktop().and_then(|d| unsafe { d.SetPosition(f.1) }).is_ok() };
+    if !done {
         note(wall::refused());
     }
     forget();
@@ -175,6 +190,15 @@ pub fn still() -> (Option<PathBuf>, Option<SystemTime>) {
 
 /// Shows the picture `file` on the chosen display, or on all.
 pub fn set(file: &str) -> Result<(), String> {
+    if permanent::active() {
+        let done = match chosen() {
+            Some(s) if s.id.is_empty() || !wallpaper::readable(std::path::Path::new(file)) => Err(std::io::ErrorKind::InvalidData.into()),
+            Some(s) => wallpaper::set_screen(&s.id, std::path::Path::new(file)).inspect(|()| live_wallpaper::off_on(&s.id)),
+            None => wallpaper::everywhere(file),
+        };
+        forget();
+        return done.map_err(|_| wall::refused());
+    }
     let id = chosen().map(|s| HSTRING::from(s.id));
     let id = id.as_ref().map_or(PCWSTR::null(), |h| PCWSTR(h.as_ptr()));
     let done = desktop().and_then(|d| unsafe { d.SetWallpaper(id, &HSTRING::from(file)) });
@@ -212,6 +236,8 @@ mod tests {
     #[test]
     fn windows_tells_of_a_picture_and_its_place() {
         // only looks
+        let ours = look_ourselves();
+        assert!(ours.fit.is_some() && ours.screens.iter().all(|s| s.size.0 > 0 && s.size.1 > 0));
         let Ok(seen) = look() else { return };
         assert!(seen.screens.iter().all(|s| !s.id.is_empty() && s.size.0 > 0));
         assert_eq!(FITS.iter().filter(|f| Some(f.0) == seen.fit).count(), 1);

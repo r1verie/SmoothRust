@@ -254,7 +254,6 @@ mod values;
 pub(super) use cache::clear_caches;
 pub(super) use ink::Ink;
 pub(super) use item::{menu_row, paint_detail, paint_item};
-#[cfg(test)]
 pub(super) use cache::scaled_wallpaper;
 pub(super) use paint::{invalidate_sidebar, invalidate_scroll, paint};
 pub(super) use values::stale;

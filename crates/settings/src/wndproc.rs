@@ -242,7 +242,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_MOUSELEAVE => {
                 let (cleared, nav) = APP.with_borrow_mut(|a| (a.hover.take().is_some(), a.nav_hover.take().is_some()));
                 let back = fx::FX.with_borrow_mut(|f| std::mem::take(&mut f.back_hover));
-                if cleared || back {
+                if wall::gallery::hover(None) || cleared || back {
                     InvalidateRect(hwnd, null(), 0);
                 } else if nav {
                     let mut rc = RECT::default();
@@ -255,7 +255,10 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_CAPTURECHANGED => on_capture_lost(hwnd),
             WM_LBUTTONDOWN => on_lbuttondown(hwnd, lp),
             WM_RBUTTONUP => {
-                wifi_menu(hwnd, (lp & 0xFFFF) as i16 as i32, (lp >> 16) as i16 as i32);
+                let (x, y) = ((lp & 0xFFFF) as i16 as i32, (lp >> 16) as i16 as i32);
+                if !wall::gallery::menu(hwnd, x, y) {
+                    wifi_menu(hwnd, x, y);
+                }
                 0
             }
             WM_KEYDOWN => on_keydown(hwnd, wp),

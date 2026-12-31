@@ -353,7 +353,8 @@ unsafe fn background(h: HWND, d: &Desk, at: POINT) {
     let choices = newfile::populate(new);
     menu::submenu(m, "\u{E710}", new_label(), new);
     menu::sep(m);
-    if !extras.as_ref().is_some_and(|x| x.screen(m)) {
+    // Without Explorer those of Windows lead to a page that changes nothing.
+    if winrust_common::permanent::active() || !extras.as_ref().is_some_and(|x| x.screen(m)) {
         menu::item(m, 35, "\u{E7F4}", t!("Параметры экрана", "Display settings", ar: "إعدادات العرض", ja: "ディスプレイ設定", pt: "Configurações de exibição", zh: "显示设置", es: "Configuración de pantalla", de: "Anzeigeeinstellungen", fr: "Paramètres d’affichage", tr: "Ekran ayarları", tw: "顯示設定", uk: "Параметри екрана", pl: "Ustawienia ekranu"), false);
         menu::item(m, 36, "\u{E771}", t!("Персонализация", "Personalize", ar: "إضفاء طابع شخصي", ja: "個人用設定", pt: "Personalizar", zh: "个性化", es: "Personalizar", de: "Anpassen", fr: "Personnaliser", tr: "Kişiselleştir", tw: "個人化", uk: "Персоналізація", pl: "Personalizuj"), false);
     }
@@ -388,7 +389,7 @@ unsafe fn background(h: HWND, d: &Desk, at: POINT) {
             WARMING.set(false);
         },
         35 => winrust_common::settings::open("ms-settings:display"),
-        36 => winrust_common::settings::open("ms-settings:personalization"),
+        36 => winrust_common::settings::personalize(),
         5 => properties(&here),
         6 => d.windows_menu(at),
         _ => {}

@@ -15,7 +15,7 @@ fn acts(row: &Row) -> bool {
         Row::Cycle(_, _, op) => !matches!(op, Op::Nop),
         Row::Toggle { .. } | Row::Slider(..) | Row::Item(..) | Row::Adapter(..) | Row::Switch(..) | Row::Wifi(..) | Row::Menu(_) | Row::Optional(..) => true,
         Row::Detail(d) => matches!(d, menu::Detail::File { .. }),
-        Row::Info(..) | Row::Arrange(_) | Row::Header(_) | Row::State(..) | Row::Preview(_) => false,
+        Row::Info(..) | Row::Arrange(_) | Row::Header(_) | Row::State(..) | Row::Preview(_) | Row::Walls(..) => false,
     }
 }
 

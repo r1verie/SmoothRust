@@ -155,6 +155,7 @@ pub(crate) fn wall_rows() -> Vec<Row> {
     let mut rows = vec![head(t!("Фон рабочего стола", "Desktop background", ar: "خلفية سطح المكتب", ja: "デスクトップの背景", pt: "Plano de fundo", zh: "桌面背景", es: "Fondo de escritorio", de: "Desktophintergrund", fr: "Arrière-plan du bureau", tr: "Masaüstü arka planı", tw: "桌面背景", ko: "바탕 화면 배경", uk: "Тло робочого стола", pl: "Tło pulpitu"))];
     rows.extend((0..4).map(Row::Preview));
     rows.extend(backdrop::row());
+    rows.extend(wall::gallery::rows());
     rows.extend([
         Row::Item(t!("Выбрать картинку…", "Choose a picture…", ar: "اختيار صورة…", ja: "画像を選択…", pt: "Escolher imagem…", zh: "选择图片…", es: "Elegir una imagen…", de: "Bild auswählen …", fr: "Choisir une image…", tr: "Bir resim seç…", tw: "選擇圖片…", ko: "사진 선택…", uk: "Вибрати зображення…", pl: "Wybierz obraz…").into(), String::new(), Cmd::Wallpaper),
         backdrop::fit_row(),

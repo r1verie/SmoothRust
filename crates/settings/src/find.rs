@@ -14,7 +14,7 @@ pub(super) fn label(row: &Row) -> Option<&str> {
         Row::Menu(e) => Some(&e.name),
         Row::Optional(_, title, _) => Some(title),
         Row::Hint(inner, _) => label(inner),
-        Row::Detail(_) | Row::Arrange(_) | Row::Preview(_) => None,
+        Row::Detail(_) | Row::Arrange(_) | Row::Preview(_) | Row::Walls(..) => None,
     }
 }
 

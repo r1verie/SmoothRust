@@ -466,7 +466,10 @@ impl App {
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
+                // Windows' own way is a part of Explorer.
+                if !wallpaper::set(&p) {
+                    let _ = winrust_common::wallpaper::everywhere(&p);
+                }
             }),
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
@@ -494,7 +497,9 @@ impl App {
                 self.close(false);
                 let own = self.st.general().own_files;
                 util::thread("open", move || {
-                    if !(own && crate::parts::folder(&u)) {
+                    if u == "ms-settings:personalization-background" && crate::shell::active() {
+                        winrust_common::settings::personalize();
+                    } else if !(own && crate::parts::folder(&u)) {
                         util::open(&u);
                     }
                 });

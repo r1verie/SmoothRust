@@ -6,6 +6,7 @@ use crate::*;
 pub(crate) fn row_height(row: &Row) -> i32 {
     match row {
         Row::Detail(_) => DETAIL_H,
+        Row::Walls(..) => wall::gallery::ROW,
         _ => ROW_H,
     }
 }
