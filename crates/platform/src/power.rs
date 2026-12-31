@@ -11,6 +11,7 @@ use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Battery {
@@ -147,6 +148,8 @@ pub struct Screen {
 pub enum Cmd {
     Refresh,
     Set(isize, f32),
+    /// Windows says how bright the panel of the laptop is now.
+    Panel(f32),
 }
 
 const QUERY: u32 = 0x23_0498;
@@ -204,12 +207,21 @@ fn external(m: isize, set: Option<f32>) -> Option<f32> {
         for p in &v {
             let h = p.hPhysicalMonitor;
             let (mut lo, mut now, mut hi) = (0, 0, 0);
-            if GetMonitorBrightness(h, &mut lo, &mut now, &mut hi) != 0 && hi > lo {
-                out = Some((now.saturating_sub(lo)) as f32 / (hi - lo) as f32);
-                if let Some(x) = set {
-                    SetMonitorBrightness(h, lo + ((hi - lo) as f32 * x).round() as u32);
-                    out = set;
+            let high_level = GetMonitorBrightness(h, &mut lo, &mut now, &mut hi) != 0 && hi > lo;
+            // Some monitors implement luminance over DDC/CI but do not expose the convenience API.
+            const LUMINANCE: u8 = 0x10;
+            if !high_level {
+                lo = 0;
+                if GetVCPFeatureAndVCPFeatureReply(h, LUMINANCE, None, &mut now, Some(&mut hi)) == 0 || hi == 0 {
+                    continue;
                 }
+            }
+            if let Some(level) = set {
+                let value = lo + ((hi - lo) as f32 * level).round() as u32;
+                let changed = if high_level { SetMonitorBrightness(h, value) } else { SetVCPFeature(h, LUMINANCE, value) };
+                if changed != 0 { out = Some(level); }
+            } else {
+                out = Some((now.saturating_sub(lo).min(hi - lo)) as f32 / (hi - lo) as f32);
             }
         }
         let _ = DestroyPhysicalMonitors(&v);
@@ -358,22 +370,74 @@ fn level(m: isize, own: Option<isize>, set: Option<f32>) -> Option<f32> {
     (own == Some(m)).then(|| panel(set)).flatten().or_else(|| hdr(m, set)).or_else(|| external(m, set))
 }
 
+/// Have Windows tell about every step at once, instead of finding out about it now and then.
+fn told(tx: &Sender<Cmd>) {
+    const CURRENT: GUID = GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
+    unsafe extern "system" fn heard(to: *const std::ffi::c_void, what: u32, setting: *const std::ffi::c_void) -> u32 {
+        const CHANGED: u32 = 0x8013;
+        unsafe {
+            if let Some(s) = (setting as *const POWERBROADCAST_SETTING).as_ref().filter(|s| what == CHANGED && s.PowerSetting == CURRENT && s.DataLength >= 4) {
+                let percent = (s.Data.as_ptr() as *const u32).read_unaligned();
+                let _ = (*(to as *const Sender<Cmd>)).send(Cmd::Panel(percent.min(100) as f32 / 100.0));
+            }
+        }
+        0
+    }
+    // For as long as the program runs.
+    let to = Box::into_raw(Box::new(tx.clone()));
+    let p = DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS { Callback: Some(heard), Context: to as _ };
+    let mut handle = std::ptr::null_mut();
+    let _ = unsafe { PowerSettingRegisterNotification(&CURRENT, DEVICE_NOTIFY_CALLBACK, HANDLE(&p as *const _ as _), &mut handle) };
+}
+
 pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
     let (tx, rx) = channel::<Cmd>();
+    let own_tx = tx.clone();
     crate::util::thread("brightness", move || {
+        told(&own_tx);
         let mut screens: Vec<Screen> = vec![];
         let own = |all: &[crate::util::Monitor]| own_panel(all, built_in_names().as_deref());
-        while let Ok(first) = rx.recv() {
+        let mut internal = None;
+        loop {
+            let first = if screens.is_empty() {
+                let Ok(c) = rx.recv() else { break };
+                c
+            } else {
+                let interval = if crate::util::idle_seconds() > 45 { 3500 } else { 1500 };
+                match rx.recv_timeout(std::time::Duration::from_millis(interval)) {
+                    Ok(c) => c,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(_) => {
+                        let mut changed = false;
+                        for s in &mut screens {
+                            if let Some(v) = level(s.monitor, internal, None) {
+                                if (v - s.level).abs() >= 0.009 { s.level = v; changed = true; }
+                            }
+                        }
+                        if changed { post(screens.clone()); }
+                        continue;
+                    }
+                }
+            };
             // A dragged slider sends many values; only the last one for each screen matters.
-            let (mut look, mut set) = (false, vec![]);
+            let (mut look, mut told, mut set) = (false, false, vec![]);
             for c in std::iter::once(first).chain(rx.try_iter()) {
                 match c {
                     Cmd::Refresh => look = true,
+                    Cmd::Panel(v) => {
+                        if let Some(s) = screens.iter_mut().find(|s| internal == Some(s.monitor) && (s.level - v).abs() >= 0.009) {
+                            s.level = v;
+                            told = true;
+                        }
+                    }
                     Cmd::Set(m, v) => {
                         set.retain(|s: &(isize, f32)| s.0 != m);
                         set.push((m, v.clamp(0.0, 1.0)));
                     }
                 }
+            }
+            if told && !look {
+                post(screens.clone());
             }
             let mine = if set.is_empty() { None } else { own(&crate::util::monitors()) };
             for (m, v) in set {
@@ -386,6 +450,7 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
             if look {
                 let all = crate::util::monitors();
                 let mine = own(&all);
+                internal = mine;
                 screens = all.iter().filter_map(|m| level(m.id, mine, None).map(|level| Screen { monitor: m.id, level })).collect();
                 post(screens.clone());
             }

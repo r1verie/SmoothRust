@@ -19,6 +19,7 @@ pub(crate) fn allow_fullscreen_key(in_text_input: bool, mods: u32, vk: u32) -> b
 fn resolve_explorer_shortcut(table: &winrust_common::shortcuts::Table, vk: u32, mods: u32, is_desk: bool, is_this_pc: bool) -> Option<winrust_common::shortcuts::Action> {
     use winrust_common::shortcuts::{ALL, Action, Tool, MOD_ALT, MOD_CONTROL};
     let is = |a: Action| table[a as usize].matches(mods, vk);
+    if is_desk && is(Action::ExplorerQuickLook) { return Some(Action::ExplorerQuickLook); }
     if !is_desk {
         for a in [
             Action::ExplorerParent,
@@ -35,6 +36,10 @@ fn resolve_explorer_shortcut(table: &winrust_common::shortcuts::Table, vk: u32, 
             if is(a) { return Some(a); }
         }
         let free = |m: u32, k: u32| !ALL.iter().any(|&a| a.tool() == Tool::Explorer && table[a as usize].matches(m, k));
+        // Backspace goes back, as in Explorer. The folder above is Alt+Up.
+        if vk == 0x08 && mods == 0 && free(0, 0x08) {
+            return Some(Action::ExplorerBack);
+        }
         if vk == 0x72 && mods == 0 && free(0, 0x72) {
             return Some(Action::ExplorerSearch);
         }
@@ -102,7 +107,8 @@ pub(crate) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
         nav(h, true); // Esc closes the search, as in Explorer
         return true;
     }
-    let (list, dir, paths) = selected();
+    let (list, dir) = ST.with_borrow(|st| (st.list, st.dir.clone()));
+    let paths = std::cell::LazyCell::new(|| selected().2); // read by few keys, and long with thousands of rows
     // Enter / Space / Left / Right on a date heading folds or unfolds its group
     let focus_hdr = ST.with_borrow(|st| {
         let i = put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_FOCUSED as isize);
@@ -241,6 +247,17 @@ pub(crate) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_preview_uses_the_configured_key() {
+        use winrust_common::shortcuts::{defaults, Action, Shortcut, MOD_ALT};
+        let mut table = defaults();
+        let key = Action::ExplorerQuickLook;
+        assert_eq!(super::resolve_explorer_shortcut(&table, 0x20, 0, true, false), Some(key));
+        table[key as usize] = Shortcut::new(MOD_ALT, 0x51);
+        assert_eq!(super::resolve_explorer_shortcut(&table, 0x51, MOD_ALT, true, false), Some(key));
+        assert_ne!(super::resolve_explorer_shortcut(&table, 0x20, 0, true, false), Some(key));
+    }
+
     #[test]
     fn alt_p_is_the_details_pane_unless_the_user_took_it() {
         use super::details_key;

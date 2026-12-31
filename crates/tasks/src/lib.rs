@@ -100,6 +100,15 @@ pub fn real_taskmgr(args: &str, elevate: bool) -> bool {
     sys::start_real_taskmgr(args, elevate)
 }
 
+/// Starts a program although something else is set to open in its place.
+pub fn past_ifeo(exe: &str, line: &str) -> bool {
+    sys::past_ifeo(exe, line)
+}
+/// The Run window's way to start what somebody has typed, or what stands in the list of programs for the sign-in.
+pub fn run_line(line: &str) -> bool {
+    sys::run_task(line)
+}
+
 /// The task manager in a process of its own, until its window closes.
 pub fn run() {
     winrust_common::launch::trust_env();

@@ -138,6 +138,28 @@ fn shell_enumeration_keeps_partial_batches_and_restarts_on_failure() {
     }
 }
 
+/// Drive roots that Explorer currently exposes in This PC. Called off the UI thread.
+pub(crate) fn this_pc_drive_mask() -> Option<u32> {
+    let _com = Com::new();
+    unsafe {
+        let pc = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, None).ok()?;
+        let items: IEnumShellItems = pc.BindToHandler(None, &BHID_EnumItems).ok()?;
+        let mut mask = 0;
+        loop {
+            let mut item = [None];
+            let mut count = 0;
+            items.Next(&mut item, Some(&mut count)).ok()?;
+            if count == 0 { break; }
+            let Some(path) = item[0].as_ref().and_then(|item| name_of(item, SIGDN_FILESYSPATH)) else { continue; };
+            if let [letter, b':', b'\\'] = path.as_bytes() {
+                let letter = letter.to_ascii_uppercase();
+                if letter.is_ascii_uppercase() { mask |= 1 << (letter - b'A'); }
+            }
+        }
+        (mask != 0).then_some(mask)
+    }
+}
+
 /// The devices under This PC that are not drives (no file-system path): phones, cameras, media players.
 pub fn portable_devices() -> Vec<String> {
     let _com = Com::new();

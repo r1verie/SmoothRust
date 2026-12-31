@@ -195,8 +195,114 @@ pub fn from_hicon(icon: HICON) -> Option<Pixels> {
         Some(p)
     }
 }
+/// Remove a stray 1-2 px solid white/near-white rectangular frame drawn around an otherwise
+/// transparent icon (common with certain Shell/HICON extractions), without touching filled
+/// rounded-square app icons whose interior next to the edge is opaque.
+fn strip_border_frame(mut p: Pixels) -> Pixels {
+    let (w, h) = (p.w as usize, p.h as usize);
+    if w < 12 || h < 12 {
+        return p;
+    }
+    let at = |buf: &[u8], x: usize, y: usize| -> [u8; 4] {
+        let i = (y * w + x) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+    let is_light_opaque = |q: [u8; 4]| q[3] > 200 && q[0] > 220 && q[1] > 220 && q[2] > 220;
+    let is_transparent = |q: [u8; 4]| q[3] < 40;
+    // Detect outer border thickness (1 or 2 px) starting from the outermost non-transparent ring.
+    let mut inset = 0usize;
+    while inset < w / 4 && inset < h / 4 {
+        let mut any_opaque = false;
+        for x in inset..w - inset {
+            if at(&p.bgra, x, inset)[3] > 12 || at(&p.bgra, x, h - 1 - inset)[3] > 12 {
+                any_opaque = true;
+                break;
+            }
+        }
+        if !any_opaque {
+            for y in inset..h - inset {
+                if at(&p.bgra, inset, y)[3] > 12 || at(&p.bgra, w - 1 - inset, y)[3] > 12 {
+                    any_opaque = true;
+                    break;
+                }
+            }
+        }
+        if any_opaque {
+            break;
+        }
+        inset += 1;
+    }
+    if inset + 4 >= w / 2 || inset + 4 >= h / 2 {
+        return p;
+    }
+    for thick in [2usize, 1usize] {
+        let inner = inset + thick;
+        if inner + 2 >= w / 2 || inner + 2 >= h / 2 {
+            continue;
+        }
+        let (mut edge_total, mut edge_light) = (0usize, 0usize);
+        for d in inset..inner {
+            for x in d..w - d {
+                for y in [d, h - 1 - d] {
+                    edge_total += 1;
+                    if is_light_opaque(at(&p.bgra, x, y)) {
+                        edge_light += 1;
+                    }
+                }
+            }
+            for y in (d + 1)..(h - 1 - d) {
+                for x in [d, w - 1 - d] {
+                    edge_total += 1;
+                    if is_light_opaque(at(&p.bgra, x, y)) {
+                        edge_light += 1;
+                    }
+                }
+            }
+        }
+        if edge_total == 0 || edge_light * 100 < edge_total * 90 {
+            continue;
+        }
+        let (mut in_total, mut in_trans) = (0usize, 0usize);
+        for x in inner..w - inner {
+            for y in [inner, h - 1 - inner] {
+                in_total += 1;
+                if is_transparent(at(&p.bgra, x, y)) {
+                    in_trans += 1;
+                }
+            }
+        }
+        for y in (inner + 1)..(h - 1 - inner) {
+            for x in [inner, w - 1 - inner] {
+                in_total += 1;
+                if is_transparent(at(&p.bgra, x, y)) {
+                    in_trans += 1;
+                }
+            }
+        }
+        if in_total > 0 && in_trans * 100 >= in_total * 60 {
+            for d in inset..inner {
+                for x in d..w - d {
+                    for y in [d, h - 1 - d] {
+                        let i = (y * w + x) * 4;
+                        p.bgra[i..i + 4].fill(0);
+                    }
+                }
+                for y in (d + 1)..(h - 1 - d) {
+                    for x in [d, w - 1 - d] {
+                        let i = (y * w + x) * 4;
+                        p.bgra[i..i + 4].fill(0);
+                    }
+                }
+            }
+            break;
+        }
+    }
+    p
+}
+
 /// Trim transparent margins, so icons from different sources end up the same size.
 pub fn trim(p: Pixels) -> Pixels {
+    let p = strip_border_frame(p);
     let (w, h) = (p.w as usize, p.h as usize);
     let on = |x: usize, y: usize| p.bgra[(y * w + x) * 4 + 3] > 12;
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);

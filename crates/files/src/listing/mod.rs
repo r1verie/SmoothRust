@@ -34,7 +34,7 @@ pub(super) use rows::{
     type_text,
 };
 pub(super) use select::{apply_selection, list_view, select_paths, selected, set_selection};
-pub(crate) use select::{chosen, rename_row, small_columns};
+pub(crate) use select::{all_new, picked_rows, chosen, rename_row, small_columns};
 pub(super) use winrust_common::files::name_key;
 
 /// Sorts by a key made once per item; equal ones keep their order, both ways.
@@ -118,7 +118,7 @@ pub(super) fn full_menu_marker() -> PathBuf { mixed_marker().with_file_name("ful
 pub(super) fn group_marker() -> PathBuf { PathBuf::from(winrust_common::home::roaming().unwrap_or_default()).join(r"rust-explorer\group-by-date") }
 
 /// The user turned date grouping off in Downloads (the menu switch there): without this Downloads is grouped like Explorer's.
-pub(super) fn group_off_marker() -> PathBuf { PathBuf::from(winrust_common::home::roaming().unwrap_or_default()).join(r"rust-explorer\group-by-date-off") }
+pub(super) fn group_off_marker() -> PathBuf { PathBuf::from(winrust_common::home::roaming().unwrap_or_default()).join(r"rust-explorer\downloads-by-date") }
 
 /// Present: the folders are grouped by type (#1349); Downloads has a marker of its own, as for the date.
 pub(super) fn group_type_marker(downloads: bool) -> PathBuf { group_marker().with_file_name(if downloads { "group-by-type-downloads" } else { "group-by-type" }) }
@@ -128,13 +128,13 @@ pub(super) fn group_type_marker(downloads: bool) -> PathBuf { group_marker().wit
 pub(super) enum Group { Date, Type }
 
 /// The grouping the markers stand for. `date`: the date marker is there ("off" in Downloads, "on" elsewhere).
-pub(super) fn group_of_markers(downloads: bool, date: bool, by_type: bool) -> Option<Group> {
-    if by_type { Some(Group::Type) } else if downloads != date { Some(Group::Date) } else { None }
+pub(super) fn group_of_markers(_downloads: bool, date: bool, by_type: bool) -> Option<Group> {
+    if by_type { Some(Group::Type) } else if date { Some(Group::Date) } else { None }
 }
 
 /// The other way round: which of the two markers (date, type) have to exist for `by`.
-pub(super) fn markers_of_group(downloads: bool, by: Option<Group>) -> (bool, bool) {
-    (downloads != (by == Some(Group::Date)), by == Some(Group::Type))
+pub(super) fn markers_of_group(_downloads: bool, by: Option<Group>) -> (bool, bool) {
+    (by == Some(Group::Date), by == Some(Group::Type))
 }
 
 pub(super) fn downloads_dir() -> Option<PathBuf> {

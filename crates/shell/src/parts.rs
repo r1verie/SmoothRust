@@ -8,9 +8,9 @@ use smooth_core::removal::Remove;
 use smooth_platform::apps::{self, App};
 use smooth_platform::image::Pixels;
 use smooth_core::tasks::EXPLORER;
-use smooth_platform::{clipboard, util, wins};
+use smooth_platform::{clipboard, shell, util, wins};
 use windows::core::HSTRING;
-use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use winrust_common::{home, launch, Lang};
@@ -117,6 +117,10 @@ pub fn asked(option: &str) -> Option<&'static str> {
 /// Be one of them until it ends.
 pub fn be(part: &'static str) {
     launch::set_mode(part);
+    if shell::active() && std::env::args().any(|a| a == "--desktop") {
+        winrust_common::stages::keep(crate::wrapper::log());
+        winrust_common::stages::done("begun");
+    }
     home::set(util::data_dir().join("apps"));
     home::set_look(look);
     let id = IDS[PARTS.iter().position(|p| *p == part).unwrap_or(0)];
@@ -186,8 +190,14 @@ fn look() -> home::Look {
         accent: byte(accent.r) | byte(accent.g) << 8 | byte(accent.b) << 16,
         glass: sys.transparency && cfg.look.glass != smooth_core::config::Glass::Solid,
         tint: cfg.look.tint,
+        square: square(&cfg.look),
         lang: Lang::parse(smooth_core::i18n::resolve(&cfg.general.language, sys.language)),
     }
+}
+
+/// Windows knows only round and square corners for a window, so from here on they are square.
+pub fn square(look: &smooth_core::config::Look) -> bool {
+    look.corners < 35.0
 }
 
 /// The colour the bar has now, which may come from the wallpaper. The windows take it from here.
@@ -221,19 +231,29 @@ pub fn take_folders() {
         take(k, &format!("\"{}\" {FILES} \"%1\"", exe.display()));
     }
 }
+/// In permanent mode these would ask Explorer, as a helper that is not there: Windows waits for it for a long time and then
+/// says "Server execution failed". Only until Windows is shut down, so there is nothing to take back in another mode.
+pub fn take_rest() {
+    let Some(exe) = crate::permanent::program().or_else(|| std::env::current_exe().ok()) else { return };
+    for k in REST {
+        take(k, &format!("\"{}\" {FILES} \"%1\"", exe.display()));
+    }
+}
+const REST: [&str; 2] = [r"Software\Classes\CompressedFolder\shell\open", r"Software\Classes\Folder\shell\explore"];
 /// Folders are Explorer's again.
 pub fn give_folders() {
-    FOLDERS.into_iter().for_each(give);
+    FOLDERS.into_iter().chain(REST).for_each(give);
 }
-fn ours(key: &str) -> Option<bool> {
-    let command = util::reg_text(HKEY_CURRENT_USER, &format!(r"{key}\command"), "");
-    if command.is_none() && util::reg_keys(HKEY_CURRENT_USER, key).is_empty() {
+/// `None`: nobody has said anything there.
+pub fn ours(root: HKEY, key: &str) -> Option<bool> {
+    let command = util::reg_text(root, &format!(r"{key}\command"), "");
+    if command.is_none() && util::reg_keys(root, key).is_empty() {
         return None;
     }
     Some(command.is_some_and(|c| c.contains(&format!("\" {FILES} \""))))
 }
 fn take(key: &str, line: &str) {
-    if ours(key) == Some(false) {
+    if ours(HKEY_CURRENT_USER, key) == Some(false) {
         return;
     }
     let command = format!(r"{key}\command");
@@ -246,7 +266,7 @@ fn take(key: &str, line: &str) {
     }
 }
 fn give(key: &str) {
-    if ours(key) == Some(true) {
+    if ours(HKEY_CURRENT_USER, key) == Some(true) {
         util::reg_delete_tree(HKEY_CURRENT_USER, key);
     }
 }
@@ -387,7 +407,7 @@ pub fn desktop_soon() {
     });
 }
 /// The menu of the desktop (0 only gets it ready, 1 at a point, 2 for the menu key) pasting there (3), a look into the
-/// selected file (4) or the end of it (5), done by the file manager, in a process that stays.
+/// selected file (4) or the space bar let go after `x` milliseconds (5), done by the file manager, in a process that stays.
 pub fn on_desktop(what: usize, x: i32, y: i32) {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::time::Duration;
@@ -480,6 +500,26 @@ pub fn reveal(path: &str) {
 fn zip_mark() -> std::path::PathBuf {
     util::data_dir().join("apps").join("rust-explorer").join("zip-default-app")
 }
+/// What the space bar does with the look into a file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Space {
+    /// A tap leaves it open until the next, a long press shows it until the key is let go. As on a Mac.
+    Both,
+    Hold,
+    Press,
+}
+/// The file manager looks for the same files (`way` there). None of them: `Both`.
+const SPACES: [(Space, &str); 2] = [(Space::Hold, "hold-preview"), (Space::Press, "press-preview")];
+pub fn space() -> Space {
+    SPACES.iter().find(|s| zip_mark().with_file_name(s.1).exists()).map_or(Space::Both, |s| s.0)
+}
+pub fn set_space(to: Space) {
+    let _ = zip_mark().parent().map(std::fs::create_dir_all);
+    for (what, name) in SPACES {
+        let p = zip_mark().with_file_name(name);
+        let _ = if what == to { std::fs::write(p, "") } else { std::fs::remove_file(p) };
+    }
+}
 pub fn own_zip() -> bool {
     !zip_mark().exists()
 }
@@ -568,7 +608,9 @@ mod tests {
         take(&key, &format!("\"C:\\a.exe\" {FILES} \"%1\""));
         assert!(command("").is_some_and(|c| c.ends_with("--files \"%1\"")) && command("DelegateExecute").as_deref() == Some(""));
         give(&key);
-        assert_eq!((ours(&key), command("")), (None, None));
+        assert_eq!((ours(HKEY_CURRENT_USER, &key), command("")), (None, None));
+        // Simulate the other application on a fresh, non-volatile class.
+        util::reg_delete_tree(HKEY_CURRENT_USER, &root);
         // Another program's is left alone, both ways.
         util::reg_set_text(HKEY_CURRENT_USER, &format!(r"{key}\command"), "", "other.exe \"%1\"").unwrap();
         take(&key, "x");

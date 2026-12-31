@@ -138,6 +138,23 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
                 }
                 return 0;
             }
+            // A second click on an already selected label can arm inline rename
+            // instead of sending LVN_ITEMACTIVATE. Consume only plain folder opens.
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT, VK_MENU};
+            if !desk() && !crate::actions::single_click()
+                && [VK_CONTROL, VK_SHIFT, VK_MENU].iter().all(|&k| GetKeyState(k as i32) >= 0)
+            {
+                let mut hit: LVHITTESTINFO = std::mem::zeroed();
+                hit.pt = pt;
+                let row = SendMessageW(h, LVM_HITTEST, 0, &mut hit as *mut _ as isize);
+                if row >= 0 && SendMessageW(h, LVM_GETITEMSTATE, row as usize, LVIS_SELECTED as isize) != 0
+                    && ST.with(|c| c.try_borrow().is_ok_and(|st| st.rows.get(row as usize).is_some_and(|r| r.dir && !r.hdr)))
+                {
+                    SendMessageW(h, LVM_CANCELEDITLABEL, 0, 0);
+                    crate::actions::open_row(GetParent(h), row as i32, 0);
+                    return 0;
+                }
+            }
         }
     }
     if m == WM_TIMER && wp == list_draw::ROW_TIMER {
@@ -236,6 +253,18 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
     }
     if m == WM_LBUTTONDOWN {
         if let Some(res) = range_sel::on_lbutton_down(h, wp, lp) { return res; }
+    }
+    // Windows slides the columns of the "List" view by itself, and for 200 ms with every turn of the wheel nothing else in
+    // the window gets its turn. A list that cannot be seen is moved at once.
+    if (goes || matches!(m, WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_HSCROLL | LVM_SCROLL | LVM_ENSUREVISIBLE)) && EDIT_ROW.get() < 0 && !desk()
+        && IsWindowVisible(h) != 0 && SendMessageW(h, LVM_GETVIEW, 0, 0) == LV_VIEW_LIST as isize
+    {
+        DefWindowProcW(h, WM_SETREDRAW, 0, 0);
+        let taken = if m == WM_KEYDOWN { range_sel::on_key_down(h, wp, lp) } else { None };
+        let result = taken.unwrap_or_else(|| DefSubclassProc(h, m, wp, lp));
+        DefWindowProcW(h, WM_SETREDRAW, 1, 0);
+        RedrawWindow(h, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_FRAME | RDW_NOERASE);
+        return result;
     }
     if goes && EDIT_ROW.get() < 0 {
         if let (row_h, Some(_)) = smooth_scroll::scroll_metrics(h) {

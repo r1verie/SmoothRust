@@ -68,9 +68,9 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }
     let mut v = vec![];
-    let start = crate::views::start::pinned(st).iter().any(|p| p == id);
+    let start = st.start_pins().contains(id);
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
-    let bar = st.pins().iter().any(|p| p == id);
+    let bar = st.pins().iter().any(|p| p == id) && !st.cfg.bar.hidden_apps.iter().any(|h| h == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
@@ -256,7 +256,7 @@ mod tests {
         st.results = results(&st, "notep");
         let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
         assert!(can(&st, true) && !can(&st, false));
-        st.cfg.bar.start_pins = Some(vec!["notepad".into()]);
+        st.cfg.bar.start_pins = Some(smooth_core::start::StartPins::from_bar(&["notepad".into()]));
         pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));
         assert!(st.results.iter().filter(|h| !matches!(h.act, Act::Launch(_))).all(|h| h.more.is_empty()));

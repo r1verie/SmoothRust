@@ -1,13 +1,15 @@
-<p align="center"><img src="docs/images/banner.webp" width="100%" alt="Smooth Desktop: the glass of the bar takes the colours of four wallpapers"></p>
+This is an independent project, not affiliated with Smooth or WinRust.
+
+<p align="center"><a href="https://discord.gg/6ndnTY7MUh"><img src="docs/images/discord-banner.webp" width="100%" alt="Smooth Desktop: the glass of the bar takes the colours of four wallpapers. Join us on Discord"></a></p>
 <h1 align="center">Smooth Desktop</h1>
 <p align="center">A calm, fast desktop for Windows 11: a floating glass bar, Start, quick search, a file explorer and a task manager.<br>One file. Everything is undone the moment you quit.</p>
 <p align="center">
   <a href="https://github.com/laroping/smooth-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/laroping/smooth-desktop?label=download&color=8f7cf0" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/Windows%2011-x64-5aa8ff" alt="Windows 11, x64">
+  <img src="https://img.shields.io/badge/Windows%2011-x64%20%7C%20ARM64-5aa8ff" alt="Windows 11, x64 and ARM64">
   <img src="https://img.shields.io/badge/written%20in-Rust-f07a5a" alt="Written in Rust">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-35d6b4" alt="GPL 3.0"></a>
 </p>
-<p align="center"><a href="https://github.com/laroping/smooth-desktop/releases/latest/download/smooth-desktop.exe"><b>Download</b></a> · <a href="#what-is-better-here">What is better</a> · <a href="#what-it-costs">What it costs</a> · <a href="#quit-and-it-is-gone">Quit, and it is gone</a> · <a href="CHANGELOG.md">Changes</a></p>
+<p align="center"><a href="https://github.com/laroping/smooth-desktop/releases/latest/download/smooth-desktop.exe"><b>Download</b></a> (<a href="https://github.com/laroping/smooth-desktop/releases/latest/download/smooth-desktop-arm64.exe">ARM64</a>) · <a href="#what-is-better-here">What is better</a> · <a href="#what-it-costs">What it costs</a> · <a href="#quit-and-it-is-gone">Quit, and it is gone</a> · <a href="CHANGELOG.md">Changes</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.webp)
 
@@ -59,14 +61,32 @@ most of the work went into what you feel rather than what you can list:
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, GitHub activity, screen time, wallpaper. Drag islands and apps to
 reorder them. Icons grow under the pointer, windows show live previews that can be dragged to where the window should go, a program that wants you turns amber.
-It appears on every screen, at the bottom or at the top, and can hide by itself.
+It appears on every screen, at any of its four edges, and can hide by itself. Each island can stay with the others in the middle or stand at either end of the
+screen.
+
+**The clock** can show seconds. In *Settings → General*, turn on *Show seconds* for Automatic, 24 h or 12 h.
+To replace the date and time together, enter a *Custom format*. The preview changes as you type. Press Enter to apply it, or clear
+the field to return to the built-in clock.
+
+For example, `d/m | dddd dd mmmm | HH:nn:ss` gives `30/12 | miércoles 30 diciembre | 14:20:35` in Spanish.
+As in T-Clock, `m` means month and `n` means minute. A custom format shows seconds only if it contains `s` or `ss`.
+
+| Pattern | Meaning |
+|---|---|
+| `d`, `dd`, `ddd`, `dddd` | Day, padded day, short and full weekday |
+| `m`, `mm`, `mmm`, `mmmm` | Month, padded month, short and full month name |
+| `yy`, `yyyy` | Two- or four-digit year |
+| `H`, `HH`, `h`, `hh`, `tt` | 24-hour or 12-hour clock, with optional leading zero, and AM/PM |
+| `n`, `nn`, `s`, `ss` | Minutes and seconds, with optional leading zero |
+
+Use up to 64 characters on one line. A backslash makes the next character literal, as in `ss\s`.
 
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a notification, a volume change, a
 microphone or camera in use, a login code to copy. Click it and it becomes the home panel: a player, timer and focus mode, the last things you copied, files you
 dropped there, to-dos, notifications and a calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
 
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning of their own (`timer 10`, `yt lo-fi`,
-`gh rust`), and the web.
+`gh rust`), and the web. Drop one pinned app on another and they become a folder, which you can name.
 
 ![Quick search over the wallpaper](docs/images/search.webp)
 
@@ -76,7 +96,7 @@ dropped there, to-dos, notifications and a calendar. “Dentist at 3 pm tomorrow
 last first: text and code, PDF, Word, Excel and PowerPoint. `text: invoice *.pdf D:\Work` looks for one type in one folder. Nothing runs in the background for this.
 
 **The explorer** opens with <kbd>Win</kbd>+<kbd>E</kbd> and wherever a folder is opened. It has tabs, a tidy side pane, thumbnails, folder sizes, search, renaming of many
-files at once, and undo. <kbd>Space</kbd> shows a look into the selected file: pictures, Photoshop files, and music and videos that play. ZIP archives open
+files at once, and undo. <kbd>Space</kbd> shows a look into the selected file, until the next tap or for as long as you hold it: pictures, Photoshop files, and music and videos that play. ZIP archives open
 like folders and are packed and unpacked without another program. The same menu, and pasting, work on the desktop.
 
 **The task manager** opens with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>: processes, performance with graphs for every disk, network and graphics card, app
@@ -162,7 +182,7 @@ Each of these can be handed back to Windows in the settings.
 ## Getting it
 
 1. Download [`smooth-desktop.exe`](https://github.com/laroping/smooth-desktop/releases/latest/download/smooth-desktop.exe) and put it in a folder where it can stay.
-2. Start it. That is all.
+2. Start it. That is all. *Settings → General → Install Smooth Desktop* adds it to Start and to Installed apps, if you like.
 
 It is not signed, so Windows SmartScreen may ask the first time: *More info → Run anyway*. The release page shows the SHA-256 of the file; compare it with
 `Get-FileHash smooth-desktop.exe` if you like to be sure.
@@ -199,6 +219,23 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 To remove it for good, switch off *Start with Windows* if you had it on, quit, and delete the file. If you used `--install`, use *Installed apps* in Windows or
 `--uninstall`. Settings and lists live in `%LOCALAPPDATA%\Smooth Desktop` and stay unless you delete them.
+
+## Permanent mode
+
+*Settings → General → Permanent mode* makes Smooth Desktop the shell of Windows. From the next sign-in on, `explorer.exe` and `taskmgr.exe` are not started at all, not even when
+another program asks for them: `explorer.exe /select,…` opens the built-in explorer with the file selected. The desktop is drawn by Smooth Desktop then, and looks and behaves like that of Windows,
+with its own menus.
+
+It is done in the registry only, with one question for permission. The file that Windows starts is a copy in `C:\Program Files\Smooth`, which only an administrator can change.
+There are several ways back, and each undoes everything in the same order before Explorer starts:
+
+- the same switch;
+- hold **left Shift + left Ctrl** while signing in;
+- `C:\Program Files\Smooth\rollback.bat`, from any command prompt;
+- by itself, when the bar crashes, does not come up within a minute, or its file is gone or blocked.
+
+Virtual desktops and Win+Tab are a part of Explorer and are missing in this mode. Settings and Store apps need `ShellAppRuntime.exe`, which newer versions of Windows 11 bring along.
+If you use a virus scanner that is strict with unsigned programs, allow `C:\Program Files\Smooth` first.
 
 ## What it costs
 
@@ -243,7 +280,7 @@ computer and nothing else. It can be switched off, and leaves out what password 
   small helper with administrator rights that passes them on, and opens the built-in task manager wherever that of Windows is asked for. Another choice
   takes the helper away (`--keys-install` and `--keys-remove` do the same). It is not updated by itself; the settings say when it is from another version.
 - Archives other than ZIP open in the program you have for them.
-- Not tried: touch screens, ARM64.
+- Not tried: touch screens. The ARM64 file is built and started on Windows on ARM, but has not been used there for long.
 
 ## Building it
 

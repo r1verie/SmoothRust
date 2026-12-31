@@ -40,6 +40,31 @@ fn queue() {
     }
 }
 
+// Reuse the graphics device between consecutive previews. Never cache the
+// window, composition target, file bitmap or document.
+thread_local! {
+    static RECENT: RefCell<Option<Rc<Gfx>>> = const { RefCell::new(None) };
+    static RELEASE: Cell<usize> = const { Cell::new(0) };
+}
+unsafe extern "system" fn release_device(_: HWND,_: u32,id:usize,_:u32) {
+    if RELEASE.get()==id {
+        unsafe { KillTimer(ptr::null_mut(),id); }
+        RELEASE.set(0);
+        RECENT.take();
+    }
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        unsafe {
+            let old=RELEASE.replace(0);
+            if old!=0 { KillTimer(ptr::null_mut(),old); }
+            let id=SetTimer(ptr::null_mut(),0,6000,Some(release_device));
+            RELEASE.set(id);
+            if id!=0 {RECENT.set(Some(self.gfx.clone()));}
+        }
+    }
+}
+
 impl Stage {
     pub fn new(root: HWND, desk: bool, m: RECT) -> Result<Self> {
         queue();
@@ -63,7 +88,10 @@ impl Stage {
         let byte = |i: u32| (a >> (i * 8) & 255) as f32 / 255.0;
         let pal = Palette::new(!light, Color { r: byte(0), g: byte(1), b: byte(2), a: 1.0 }, look.map_or(0.62, |l| l.tint));
         let scale = ui::scale();
-        let gfx = Gfx::new()?;
+        let gfx = if let Some(gfx)=RECENT.take() {
+            gfx.recover();
+            gfx
+        } else { Gfx::new()? };
         let c = &gfx.compositor;
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(windows::Win32::Foundation::HWND(win.0 as _), false)? };
         let all = c.CreateContainerVisual()?;
@@ -88,7 +116,7 @@ impl Stage {
     pub fn name_width(&self, s: &str) -> f32 { self.gfx.shared.measure(s, NAME, 400, None).0.ceil() + 2.0 }
     pub fn width(&self, s: &str) -> f32 { self.gfx.shared.measure(s, TEXT, 400, None).0.ceil() }
     pub fn picture(&self, p: Option<Pic>) {
-        self.pic.replace(p.map(|p| Bitmap::new(p.w as u32, p.h as u32, p.bits.iter().flat_map(|b| b.to_le_bytes()).collect())));
+        self.pic.replace(p.map(|p| Bitmap::from_words(p.w as u32, p.h as u32, p.bits)));
     }
     fn form(&self, r: Rect) -> Shape { Shape { rect: r, radius: (ROUND * self.scale).round() } }
     /// `from`: it comes out of there; else it changes from the card before.
@@ -116,6 +144,7 @@ impl Stage {
             p.fill(l.open, 12.0, if hot == Some(Part::Open) { c.raised } else { c.track });
             p.text(&open_text(f.app.as_deref()), l.open.inset(10.0, 0.0), style(TEXT, c.text, Align::Center));
             if let Some(b) = &*self.pic.borrow() { p.image(b, l.pic, if f.own { 8.0 } else { 0.0 }, 1.0); }
+            if l.text.w <= 0.0 { return; }
             p.text(&f.name, rect(l.text.x, l.text.y, l.text.w, l.name_h), TextStyle { wrap: true, ..style(NAME, c.text, Align::Left) });
             for (i, s) in f.lines.iter().enumerate() {
                 p.text(s, rect(l.text.x, l.text.y + l.name_h + 6.0 + LINE * i as f32, l.text.w, LINE), style(TEXT, c.dim, Align::Left));

@@ -2,6 +2,87 @@
 use crate::*;
 use super::{desktop_label_size, desktop_scale, icons_hidden, set_desktop_label_size, set_desktop_scale, set_icons_hidden, toggle_bin_hidden, desktop_menu_theme, DESKTOP_SIZES, LABEL_SIZES};
 
+/// Whether this desktop is running as the permanent Windows shell.
+pub(crate) fn plain() -> bool { desk() && winrust_common::permanent::active() }
+
+/// The commands Explorer's own desktop adds to the shell's menu are at this number + the number of ours.
+pub(crate) const CLASSIC: u32 = 0x9300;
+
+/// "View", "Sort by", "Refresh" and "Paste" (unless the shell's part `pastes` itself) at the top of Windows' own menu of the desktop, as Explorer has them.
+pub(crate) unsafe fn classic_items(menu: HMENU, pastes: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{AppendMenuW, InsertMenuW, MF_BYPOSITION, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING};
+    let add = |m: HMENU, id: usize, text: &str, on: bool| unsafe {
+        AppendMenuW(m, MF_STRING | if on { MF_CHECKED } else { 0 }, CLASSIC as usize + id, w(text).as_ptr());
+    };
+    let line = |m: HMENU| unsafe { AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null()); };
+    unsafe {
+        let (view, sort) = (CreatePopupMenu(), CreatePopupMenu());
+        for (id, size, name) in [(43usize, 125, viewmode::large_label()), (42, 100, viewmode::medium_label()), (40, 75, viewmode::small_label())] {
+            add(view, id, name, desktop_scale() == size);
+        }
+        line(view);
+        add(view, 69, t!("Упорядочить значки автоматически", "Auto arrange icons", ja: "アイコンの自動整列", pt: "Organizar ícones automaticamente", zh: "自动排列图标", es: "Organizar iconos automáticamente", de: "Symbole automatisch anordnen", fr: "Réorganiser automatiquement les icônes", tr: "Simgeleri otomatik düzenle", tw: "自動排列圖示", ko: "아이콘 자동 정렬", uk: "Автоматично впорядкувати значки", pl: "Autorozmieszczanie ikon"), desk::autosort::enabled());
+        line(view);
+        add(view, 7, t!("Показать значки рабочего стола", "Show desktop icons", ar: "إظهار رموز سطح المكتب", ja: "デスクトップ アイコンを表示", pt: "Mostrar ícones da área de trabalho", zh: "显示桌面图标", es: "Mostrar íconos del escritorio", de: "Desktopsymbole anzeigen", fr: "Afficher les icônes du bureau", tr: "Masaüstü simgelerini göster", tw: "顯示桌面圖示", uk: "Показувати значки робочого стола", pl: "Pokaż ikony pulpitu"), !icons_hidden());
+        add(sort, 8, t!("По имени", "Name", ar: "الاسم", ja: "名前", pt: "Nome", zh: "名称", es: "Nombre", fr: "Nom", tr: "Ad", tw: "名稱", uk: "За назвою", de: "Name", pl: "Nazwa"), false);
+        add(sort, 10, t!("По размеру", "Size", ar: "الحجم", ja: "サイズ", pt: "Tamanho", zh: "大小", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", uk: "За розміром", pl: "Rozmiar"), false);
+        add(sort, 12, t!("По типу", "Type", ar: "النوع", ja: "種類", pt: "Tipo", zh: "类型", es: "Tipo", de: "Typ", tr: "Tür", tw: "類型", uk: "За типом", pl: "Typ"), false);
+        add(sort, 9, t!("По дате изменения", "Date modified", ar: "تاريخ التعديل", ja: "更新日時", pt: "Data de modificação", zh: "修改日期", es: "Fecha de modificación", de: "Änderungsdatum", fr: "Date de modification", tr: "Değiştirilme tarihi", tw: "修改日期", uk: "За датою зміни", pl: "Data modyfikacji"), false);
+        let top = MF_BYPOSITION;
+        InsertMenuW(menu, 0, top | MF_SEPARATOR, 0, std::ptr::null());
+        if !pastes {
+            let can = |yes: bool| top | MF_STRING | if yes { 0 } else { MF_GRAYED };
+            InsertMenuW(menu, 0, can(sh::can_paste_link()), CLASSIC as usize + 48, w(paste_shortcut_label()).as_ptr());
+            InsertMenuW(menu, 0, can(sh::can_paste()), CLASSIC as usize + 3, w(t!("Вставить", "Paste", ar: "لصق", ja: "貼り付け", pt: "Colar", zh: "粘贴", es: "Pegar", de: "Einfügen", fr: "Coller", tr: "Yapıştır", tw: "貼上", uk: "Вставити", pl: "Wklej")).as_ptr());
+            InsertMenuW(menu, 0, top | MF_SEPARATOR, 0, std::ptr::null());
+        }
+        InsertMenuW(menu, 0, top | MF_STRING, CLASSIC as usize + 4, w(t!("Обновить", "Refresh", ar: "التحديث", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理", uk: "Оновити", pl: "Odśwież")).as_ptr());
+        InsertMenuW(menu, 0, top | MF_POPUP, sort as usize, w(t!("Сортировка", "Sort by", ar: "فرز حسب", ja: "並べ替え", pt: "Classificar por", zh: "排序方式", es: "Ordenar por", de: "Sortieren nach", fr: "Trier par", tr: "Sırala", tw: "排序方式", uk: "Сортування", pl: "Sortuj według")).as_ptr());
+        InsertMenuW(menu, 0, top | MF_POPUP, view as usize, w(t!("Просмотр", "View", ar: "عرض", ja: "表示", pt: "Exibir", zh: "查看", es: "Ver", de: "Ansicht", fr: "Affichage", tr: "Görünüm", tw: "檢視", uk: "Перегляд", pl: "Widok")).as_ptr());
+    }
+}
+
+/// Lays the icons out again in the order picked; the places they had can be undone.
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn arrange(h: HWND, id: i32) {
+    let list = ST.with_borrow(|st| st.list);
+    let before = desk::snapshot(list).0;
+    if !layouts::before_arrange(h) { return; }
+    if let Some(col) = listing::desk_sort_col(id) { SORT_COL.store(col, Relaxed); SORT_ASC.store(true, Relaxed); }
+    desk::autosort::note_sort(listing::desk_sort_col(id), true);
+    reload(h);
+    let after = desk::snapshot(list).0;
+    super::undo::record_layout(before, after);
+}
+
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn auto_arrange(h: HWND) {
+    if desk::autosort::enabled() { desk::autosort::disable(); return; }
+    let list = ST.with_borrow(|st| st.list);
+    let before = desk::snapshot(list).0;
+    if !layouts::before_arrange(h) { return; }
+    let rule = desk::autosort::enable();
+    SORT_COL.store(rule.col, Relaxed);
+    SORT_ASC.store(rule.asc, Relaxed);
+    reload(h);
+    let after = desk::snapshot(list).0;
+    super::undo::record_layout(before, after);
+}
+
+/// What was picked from [`classic_items`].
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn classic_pick(h: HWND, id: i32) {
+    match id {
+        3 => paste_here(h, &cur_dir()),
+        48 => { paste_shortcuts(h, &cur_dir()); reload(h); }
+        7 => set_icons_hidden(!icons_hidden()),
+        8..=12 => arrange(h, id),
+        40..=43 => { set_desktop_scale(DESKTOP_SIZES[id as usize - 40]); reload_kept(h); }
+        69 => auto_arrange(h),
+        _ => reload_kept(h),
+    }
+}
+
 /// "Show the full Windows menu on right-click" replaces WinRust's background menu with Windows'
 /// on the desktop (#2584) and on right-clicked real folders (#2882); the 3-lines toolbar button
 /// (`!from_right_click`) always opens WinRust's own folder settings menu.
@@ -20,10 +101,12 @@ fn is_real_folder_bg(dir: &Path, searching: bool) -> bool {
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn try_shell_bg(h: HWND, dir: &Path, desktop: bool, at: Option<POINT>) -> bool {
     if sh::is_busy() { return false; }
-    let extra = [(MENU_BG_FULL, full_menu_label())];
-    let picked = if desktop { sh::show(h, &[], &extra, at, false) } else { sh::show_folder_bg(h, dir, &extra, at) };
+    let full = [(MENU_BG_FULL, full_menu_label())];
+    let extra = if desktop && plain() { &[][..] } else { &full[..] };
+    let picked = if desktop { sh::show(h, &[], extra, at, false) } else { sh::show_folder_bg(h, dir, extra, at) };
     match picked {
         Ok(sh::MenuChoice::Custom(id)) if id == MENU_BG_FULL => flip_marker(&full_menu_marker()),
+        Ok(sh::MenuChoice::Custom(id)) if (CLASSIC..CLASSIC + 0x100).contains(&id) => classic_pick(h, (id - CLASSIC) as i32),
         Ok(sh::MenuChoice::Custom(id)) if id == MENU_PROPERTIES => properties(&dir.to_path_buf()),
         Ok(sh::MenuChoice::Paste) => { paste(h, &dir.to_path_buf()); reload(h); }
         Ok(sh::MenuChoice::Shell { mutates }) if !desktop => {
@@ -195,19 +278,7 @@ pub(crate) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
     let dir = cur_dir();
     match id {
         90 | 91 | 1000.. if desk() => return layouts_menu.run(h, id),
-        69 if desk() => {
-            if desk::autosort::enabled() { desk::autosort::disable(); return; }
-            let list = ST.with_borrow(|st| st.list);
-            let before = desk::snapshot(list).0;
-            if !layouts::before_arrange(h) { return; }
-            let rule = desk::autosort::enable();
-            SORT_COL.store(rule.col, Relaxed);
-            SORT_ASC.store(rule.asc, Relaxed);
-            reload(h);
-            let after = desk::snapshot(list).0;
-            super::undo::record_layout(before, after);
-            return;
-        }
+        69 if desk() => return auto_arrange(h),
         7 => return set_icons_hidden(!icons_hidden()), // the list is still filled: no reload (#267)
         601..=607 if !desk() => return smart::command(h, id as usize),
         46 => { calc_dir_folder_sizes(h, false, None); return; }
@@ -255,17 +326,7 @@ pub(crate) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         40..=43 => set_desktop_scale(DESKTOP_SIZES[id as usize - 40]), // keep saved icon positions, mapped to the new grid
         60..=62 if desk() => set_desktop_label_size(LABEL_SIZES[id as usize - 60]),
         67 if desk() => return super::shadow::toggle(h, ST.with_borrow(|st| st.list)),
-        8..=12 => { // the saved cells are dropped: reload lays every icon out again, down the columns in sort order
-            let list = ST.with_borrow(|st| st.list);
-            let before = desk::snapshot(list).0;
-            if !layouts::before_arrange(h) { return; }
-            if let Some(col) = listing::desk_sort_col(id) { SORT_COL.store(col, Relaxed); SORT_ASC.store(true, Relaxed); }
-            desk::autosort::note_sort(listing::desk_sort_col(id), true);
-            reload(h);
-            let after = desk::snapshot(list).0;
-            super::undo::record_layout(before, after);
-            return;
-        }
+        8..=12 => return arrange(h, id), // the saved cells are dropped: reload lays every icon out again, in sort order
         6 => { // wiztree takes the drive letter and asks for admin rights itself
             let drive: String = dir.to_string_lossy().chars().take(2).collect();
             if let Some(exe) = disk { let _ = std::process::Command::new(exe).arg(drive).spawn(); }

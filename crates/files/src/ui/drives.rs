@@ -27,9 +27,27 @@ pub(crate) struct Drive { pub(crate) root: String, pub(crate) title: String, pub
 thread_local! { pub(crate) static DRIVES: RefCell<Vec<Drive>> = const { RefCell::new(Vec::new()) }; }
 
 /// The drives there are, with what Windows knows of each without asking the drive itself: its letter and its kind.
+/// Letters that Explorer leaves out of This PC, such as a card reader without a card. A bit for each. The last window has
+/// written them down, so that they do not flash up in the next one. `u32::MAX`: not looked up yet.
+static HIDDEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+const HIDDEN_LINE: &str = "hidden";
+
+fn hidden() -> u32 {
+    let known = HIDDEN.load(Relaxed);
+    if known != u32::MAX { return known; }
+    let mask = hidden_in(&fs::read_to_string(seen_file()).unwrap_or_default());
+    // a worker may have found out meanwhile
+    HIDDEN.compare_exchange(u32::MAX, mask, Relaxed, Relaxed).map_or_else(|now| now, |_| mask)
+}
+fn hidden_in(text: &str) -> u32 {
+    text.lines().filter_map(|l| l.strip_prefix(HIDDEN_LINE)?.trim().parse().ok()).next().filter(|&m| m != u32::MAX).unwrap_or(0)
+}
+
 fn letters() -> Vec<(String, &'static str, SHSTOCKICONID)> {
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
-    let mask = unsafe { GetLogicalDrives() };
+    use windows_sys::Win32::UI::Shell::{SHRestricted, REST_NODRIVES};
+    // Match Explorer visibility without touching the volumes or guessing from equal capacities.
+    let mask = unsafe { GetLogicalDrives() & !SHRestricted(REST_NODRIVES) };
     (0..26u8).filter(|i| mask & (1 << i) != 0).filter_map(|i| {
         let root = format!("{}:\\", (b'A' + i) as char);
         let (kind, icon) = match unsafe { GetDriveTypeW(w(&root).as_ptr()) } {
@@ -47,7 +65,10 @@ fn letters() -> Vec<(String, &'static str, SHSTOCKICONID)> {
 /// The drives at once: those known from before as they were, a new one by its kind. A drive that sleeps, or a stick, can take
 /// a second to tell its name, and the window stood still meanwhile; `ask` brings the rest.
 pub(crate) fn drives_now(before: &[Drive]) -> Vec<Drive> {
-    letters().into_iter().map(|(root, kind, icon)| match before.iter().find(|d| d.root == root && d.icon == icon) {
+    let excluded = hidden();
+    letters().into_iter().filter(|(root, _, icon)| {
+        *icon == SIID_DRIVENET || excluded & (1 << (root.as_bytes()[0] - b'A')) == 0
+    }).map(|(root, kind, icon)| match before.iter().find(|d| d.root == root && d.icon == icon) {
         Some(d) => {
             // kept from another window: its picture is one of the kind until the drive tells its own
             let sys = if d.sys >= 0 { d.sys } else { first_icon(&root, icon) };
@@ -67,8 +88,15 @@ fn first_icon(root: &str, icon: SHSTOCKICONID) -> i32 {
 fn drive_inventory() -> Vec<Drive> {
     use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
     let mut drives = Vec::new();
+    let shell = crate::sh::this_pc_drive_mask();
+    let mut excluded = 0;
     unsafe {
         for (root, kind, icon) in letters() {
+            let bit = 1 << (root.as_bytes()[0] - b'A');
+            if icon != SIID_DRIVENET && shell.is_some_and(|mask| mask & bit == 0) {
+                excluded |= bit;
+                continue;
+            }
             let letter = &root[..1];
             let path = w(&root);
             // Do not query a network share's metadata: an unavailable share can stall the UI.
@@ -97,6 +125,7 @@ fn drive_inventory() -> Vec<Drive> {
             drives.push(Drive { title: format!("{name} ({letter}:)"), root, kind, cap, icon, sys });
         }
     }
+    HIDDEN.store(excluded, Relaxed);
     drives
 }
 
@@ -125,10 +154,11 @@ fn to_text(drives: &[Drive]) -> String {
 /// Keeps them for the next window. The free space moves all the time: only names and drives are worth a write.
 fn keep(drives: &[Drive]) {
     let names = |d: &[Drive]| d.iter().map(|d| (d.root.clone(), d.title.clone(), d.cap.map(|c| (c.1, c.0 >> 30)))).collect::<Vec<_>>();
-    if names(&seen()) == names(drives) { return; }
-    let f = seen_file();
+    let (f, hidden) = (seen_file(), hidden());
+    let before = fs::read_to_string(&f).unwrap_or_default();
+    if names(&from_text(&before)) == names(drives) && hidden_in(&before) == hidden { return; }
     let _ = f.parent().map(fs::create_dir_all);
-    let _ = fs::write(f, to_text(drives));
+    let _ = fs::write(f, format!("{}{HIDDEN_LINE}\t{hidden}\n", to_text(drives)));
 }
 
 /// What a worker has read of the drives.

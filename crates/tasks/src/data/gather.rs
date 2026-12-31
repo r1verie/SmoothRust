@@ -51,7 +51,12 @@ pub fn gather(src: &Mutex<Sources>) -> Gathered {
     // Use kernel processor counters instead of sysinfo's per-process GetSystemTimes (#2298). Right after the times of the
     // processes: what sysinfo does for new ones takes a while.
     let cpu = s.cpu.read(&usage);
+    let first = s.usage.is_empty();
     s.read_processes(usage);
+    // Publish processes and RAM before probing devices, users and network adapters.
+    if first {
+        return Gathered { dt, real, cpu, sample: Default::default(), slow: Default::default() };
+    }
     let sample = s.perf.as_mut().map(|p| p.sample()).unwrap_or_default();
     s.read_nets(sample.net.is_none());
     let slow = s.slow.read(dt, &s.sys, &sample.disks);
@@ -114,13 +119,18 @@ impl Data {
 
     /// Забирает готовое из фоновой подготовки запуска (#1790): адаптеры и счётчики PDH. Не блокирует:
     /// пока поток не кончил, `gpus` пуст и `perf` нет — первый такт это переживает.
-    fn take_warm(&mut self) {
+    pub fn take_warm(&mut self) {
         let Some(rx) = self.warm.take() else { return };
         loop {
             match warm::poll(&rx) {
                 warm::Ready::Pending => return self.warm = Some(rx),
                 warm::Ready::Done(warm::WarmInit::Perf(p)) => self.src().perf = p,
                 warm::Ready::Done(warm::WarmInit::Gpus(g)) => self.gpus = g,
+                warm::Ready::Done(warm::WarmInit::Levels(l)) => {
+                    for (luid, dx) in l {
+                        self.gpus.iter_mut().filter(|g| g.adapter.luid == luid).for_each(|g| g.adapter.dx.clone_from(&dx));
+                    }
+                }
                 warm::Ready::Failed => return,
             }
         }

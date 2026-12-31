@@ -310,6 +310,38 @@ pub fn sender_name(id: &str) -> String {
     let own = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &key, "DisplayName"));
     own.filter(|n| !n.is_empty() && !n.starts_with("ms-resource:") && !n.starts_with('@')).or_else(|| unsafe { item(id).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take) }).unwrap_or_default()
 }
+/// Who hears about clicks on the notifications of a program: a class it names in the registry, in its package or in its
+/// shortcut.
+pub fn listener(id: &str) -> Option<GUID> {
+    let key = format!(r"Software\Classes\AppUserModelId\{id}");
+    if let Some(c) = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| class(&reg_text(root, &key, "CustomActivator")?)) {
+        return Some(c);
+    }
+    if id.is_empty() {
+        return None;
+    }
+    if let Some((_, app)) = id.split_once('!') {
+        let place = prop(&item(id).ok()?.cast().ok()?, &PACKAGE_PLACE);
+        return class(&smooth_core::toast::listener(&std::fs::read_to_string(Path::new(&place).join("AppxManifest.xml")).ok()?, app)?);
+    }
+    fn find(at: &Path, id: &str, depth: u32) -> Option<GUID> {
+        let (folders, files): (Vec<_>, Vec<_>) = std::fs::read_dir(at).ok()?.flatten().map(|f| f.path()).partition(|p| p.is_dir());
+        let own = files.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))).find_map(|p| {
+            // Windows takes its time with each. Most of them do not even have the name in them.
+            let name: Vec<u8> = id.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            std::fs::read(p).ok()?.windows(name.len()).any(|b| b == name).then_some(())?;
+            let i: IShellItem2 = item(&p.to_string_lossy()).ok()?.cast().ok()?;
+            unsafe { i.GetCLSID(&PKEY_AppUserModel_ToastActivatorCLSID) }.ok().filter(|_| prop(&i, &PKEY_AppUserModel_ID) == id)
+        });
+        own.or_else(|| folders.iter().filter(|_| depth < 5).find_map(|f| find(f, id, depth + 1)))
+    }
+    [&FOLDERID_Programs, &FOLDERID_CommonPrograms].into_iter().filter_map(known_dir).find_map(|d| find(&d, id, 0))
+}
+/// Written with or without the braces around it.
+fn class(s: &str) -> Option<GUID> {
+    let digits: String = s.trim().trim_start_matches('{').trim_end_matches('}').split('-').collect();
+    (digits.len() == 32).then(|| u128::from_str_radix(&digits, 16).ok()).flatten().map(GUID::from_u128)
+}
 /// The picture a program registered for its notifications, when it is no app Windows knows.
 pub fn sender_icon(id: &str) -> Option<Pixels> {
     let key = format!(r"Software\Classes\AppUserModelId\{id}");

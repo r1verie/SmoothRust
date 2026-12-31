@@ -3,6 +3,7 @@
 @decimal = .
 @long_date = {weekday}, {month} {day}
 @months = January|February|March|April|May|June|July|August|September|October|November|December
+@months_short = Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec
 @months_nominative = January|February|March|April|May|June|July|August|September|October|November|December
 @days = Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday
 @days_short = Mon|Tue|Wed|Thu|Fri|Sat|Sun

@@ -46,7 +46,6 @@ pub(crate) const WM_ROWS: u32 = WM_APP + 48; // folder reader -> UI: wp = Box<li
 pub(crate) const WM_LINK_MADE: u32 = WM_APP + 49; // worker of the New shortcut dialog -> dialog: wp = Box<Result<file, error text>>
 pub(crate) const WM_PREVIEW: u32 = WM_APP + 47; // details preview worker -> pane: picture or icon waiting in PREVIEW_DONE
 pub(crate) const WM_THUMB_ICON: u32 = WM_APP + 56; // thumbicons workers -> UI: ready placeholder icons waiting in inbox
-pub(crate) const WM_FENCE_PROBE: u32 = WM_APP + 51; // fence hang watchdog -> desktop: answer the liveness probe
 pub(crate) const WM_FENCE_RENAME: u32 = WM_APP + 52; // fence menu -> fence: open the inline sheet-name box
 pub(crate) const WM_FENCE_EDIT_KILL: u32 = WM_APP + 53; // fence name box lost focus: commit on the next loop turn
 pub(crate) const WM_SHELL_TRANSFER: u32 = WM_APP + 54; // background shell copy/move/paste worker -> UI
@@ -183,7 +182,6 @@ mod tests {
             ("WM_TAB_MOVE", WM_TAB_MOVE),
             ("WM_LOOK", WM_LOOK),
             ("WM_PREVIEW", WM_PREVIEW),
-            ("WM_FENCE_PROBE", WM_FENCE_PROBE),
             ("WM_FENCE_RENAME", WM_FENCE_RENAME),
             ("WM_FENCE_EDIT_KILL", WM_FENCE_EDIT_KILL),
             ("WM_SHELL_TRANSFER", WM_SHELL_TRANSFER),

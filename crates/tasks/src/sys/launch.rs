@@ -127,6 +127,10 @@ pub(super) fn spawn_past_ifeo(exe: &str, cmdline: &str) -> Result<HANDLE, u32> {
     }
 }
 
+pub fn past_ifeo(exe: &str, line: &str) -> bool {
+    spawn_past_ifeo(exe, line).map(|h| unsafe { CloseHandle(h) }).is_ok()
+}
+
 /// Открывает настоящий диспетчер задач Windows (обходя наш собственный IFEO-перехват, иначе снова запустились бы мы).
 /// Без прав администратора Taskmgr.exe не стартует (ERROR_ELEVATION_REQUIRED): тогда просим UAC для себя
 /// с `--real-taskmgr` и делаем это уже оттуда; `elevate` = false не даёт этому зациклиться.

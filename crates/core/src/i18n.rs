@@ -126,6 +126,7 @@ struct Head {
     /// The same with `{month}` and `{year}`.
     month_year: &'static str,
     months: Vec<&'static str>,
+    months_short: Vec<&'static str>,
     months_nominative: Vec<&'static str>,
     days: Vec<&'static str>,
     days_short: Vec<&'static str>,
@@ -136,16 +137,17 @@ struct Head {
 struct Texts {
     one: HashMap<&'static str, &'static str>,
     forms: HashMap<&'static str, Vec<&'static str>>,
+    /// From the translation to the English text, for those who search in English.
+    back: OnceLock<HashMap<&'static str, &'static str>>,
 }
 
 fn list(v: &'static str) -> Vec<&'static str> {
     v.split('|').map(str::trim).collect()
 }
 
-/// The `key = value` lines that begin with `@`, or the others.
-fn lines(source: &'static str, head: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
-    let lines = source.lines().skip_while(move |l| !head && l.starts_with('@')).take_while(move |l| !head || l.starts_with('@'));
-    lines.filter_map(|l| l.trim_start_matches('@').split_once(" = ")).map(|(k, v)| (k, v.trim()))
+/// The `key = value` lines, at the top with `@` in front.
+fn lines(source: &'static str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    source.lines().filter_map(|l| l.trim_start_matches('@').split_once(" = ")).map(|(k, v)| (k, v.trim()))
 }
 
 impl Head {
@@ -159,13 +161,14 @@ impl Head {
             long_date: "{weekday}, {month} {day}",
             month_year: "{month} {year}",
             months: vec![],
+            months_short: vec![],
             months_nominative: vec![],
             days: vec![],
             days_short: vec![],
             units: vec![],
             words: Words::default(),
         };
-        for (key, value) in lines(source, true) {
+        for (key, value) in lines(source) {
             match key {
                 "name" => c.name = value,
                 "tags" => c.tags = list(value),
@@ -184,6 +187,7 @@ impl Head {
                 "long_date" => c.long_date = value,
                 "month_year" => c.month_year = value,
                 "months" => c.months = list(value),
+                "months_short" => c.months_short = list(value),
                 "months_nominative" => c.months_nominative = list(value),
                 "days" => c.days = list(value),
                 "days_short" => c.days_short = list(value),
@@ -200,28 +204,34 @@ impl Head {
 }
 impl Texts {
     fn parse(source: &'static str) -> Texts {
-        let (forms, one): (Vec<_>, Vec<_>) = lines(source, false).partition(|(k, _)| k.contains('|'));
-        Texts { one: one.into_iter().collect(), forms: forms.into_iter().map(|(k, v)| (k, list(v))).collect() }
+        let (forms, one): (Vec<_>, Vec<_>) = lines(source).partition(|(k, _)| k.contains('|'));
+        Texts { one: one.into_iter().collect(), forms: forms.into_iter().map(|(k, v)| (k, list(v))).collect(), back: OnceLock::new() }
     }
 }
 
 pub struct Locale {
     /// What the settings file and `--render` call it, such as `pl`.
     pub code: &'static str,
-    source: &'static str,
+    top: &'static str,
+    /// The texts, packed by build.rs.
+    packed: &'static [u8],
     /// Read when they are needed: of most languages that is only the head, to find the one Windows is in.
     head: OnceLock<Head>,
     texts: OnceLock<Texts>,
 }
 impl Locale {
-    const fn new(code: &'static str, source: &'static str) -> Locale {
-        Locale { code, source, head: OnceLock::new(), texts: OnceLock::new() }
+    const fn new(code: &'static str, top: &'static str, packed: &'static [u8]) -> Locale {
+        Locale { code, top, packed, head: OnceLock::new(), texts: OnceLock::new() }
     }
     fn head(&self) -> &Head {
-        self.head.get_or_init(|| Head::parse(self.source))
+        self.head.get_or_init(|| Head::parse(self.top))
     }
     fn texts(&self) -> &Texts {
-        self.texts.get_or_init(|| Texts::parse(self.source))
+        // Once for each language that is used, and then for as long as the program runs.
+        self.texts.get_or_init(|| Texts::parse(String::leak(self.unpacked())))
+    }
+    fn unpacked(&self) -> String {
+        miniz_oxide::inflate::decompress_to_vec(self.packed).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default()
     }
     pub fn words(&self) -> &Words {
         &self.head().words
@@ -234,7 +244,7 @@ impl Locale {
 
 macro_rules! languages {
     ($($code:literal)*) => {
-        static LOCALES: [Locale; [$($code),*].len()] = [$(Locale::new($code, include_str!(concat!("lang/", $code, ".txt")))),*];
+        static LOCALES: [Locale; [$($code),*].len()] = [$(Locale::new($code, include_str!(concat!(env!("OUT_DIR"), "/", $code, ".head")), include_bytes!(concat!(env!("OUT_DIR"), "/", $code, ".texts")))),*];
     };
 }
 // English first, then by name. A new language is added here and gets its file in `lang/`.
@@ -298,6 +308,11 @@ pub fn own(s: &str) -> &str {
 pub fn tr(en: &'static str) -> &'static str {
     current().texts().one.get(en).copied().unwrap_or(en)
 }
+/// What a text of the language in use says in English, for those who read about something in English.
+pub fn english(text: &str) -> Option<&'static str> {
+    let t = current().texts();
+    t.back.get_or_init(|| t.one.iter().map(|(en, t)| (*t, *en)).collect()).get(text).copied()
+}
 /// Whether every language other than English has this text.
 pub fn known(en: &str) -> bool {
     LOCALES.iter().skip(1).all(|l| l.texts().one.contains_key(en))
@@ -333,6 +348,12 @@ pub fn weekday(w: usize) -> &'static str {
 pub fn weekday_short(w: usize) -> &'static str {
     name(|c| &c.days_short, w % 7)
 }
+pub fn month_short(m: u8) -> &'static str {
+    name(|c| &c.months_short, (m.max(1) as usize - 1) % 12)
+}
+pub fn date_month(m: u8) -> &'static str {
+    name(|c| &c.months, (m.max(1) as usize - 1) % 12)
+}
 pub fn month(m: u8) -> &'static str {
     name(|c| &c.months_nominative, (m.max(1) as usize - 1) % 12)
 }
@@ -347,7 +368,7 @@ pub fn capital(s: &str) -> String {
 }
 /// `Thursday, December 24` / `czwartek, 24 grudnia`.
 pub fn long_date(d: crate::date::Date) -> String {
-    let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
+    let month = date_month(d.m);
     current().head().long_date.replace("{weekday}", weekday(d.weekday())).replace("{day}", &d.d.to_string()).replace("{month}", month)
 }
 
@@ -373,6 +394,18 @@ mod tests {
         LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    #[test]
+    fn localized_bar_clock() {
+        let _g = alone();
+        let now = crate::date::Date::new(2026, 12, 30).at(14 * 60 + 20) + 35;
+        let render = |f| crate::bar_clock::display(now, false, false, f);
+        set_language("es");
+        assert_eq!(render("d/m | dddd dd mmmm | HH:nn:ss"), "30/12 | miércoles 30 diciembre | 14:20:35");
+        set_language("pl");
+        assert_eq!(render("dd mmmm"), "30 grudnia");
+        set_language("en");
+        assert_eq!(render("ddd dd mmm • HH:nn:ss"), "Wed 30 Dec • 14:20:35");
+    }
     #[test]
     fn plurals_and_dates() {
         let _g = alone();
@@ -476,7 +509,7 @@ mod tests {
             let c = l.head();
             assert!(!c.name.is_empty(), "{}: no name", l.code);
             assert!(c.tags.iter().all(|t| tags.insert(t)), "{}: a tag is used twice", l.code);
-            for (what, n, v) in [("months", 12, &c.months), ("months_nominative", 12, &c.months_nominative), ("days", 7, &c.days), ("days_short", 7, &c.days_short), ("units", 4, &c.units)] {
+            for (what, n, v) in [("months", 12, &c.months), ("months_short", 12, &c.months_short), ("months_nominative", 12, &c.months_nominative), ("days", 7, &c.days), ("days_short", 7, &c.days_short), ("units", 4, &c.units)] {
                 assert_eq!(v.len(), n, "{}: {what}", l.code);
                 assert!(v.iter().all(|x| !x.is_empty()), "{}: {what} has an empty one", l.code);
             }
@@ -491,7 +524,7 @@ mod tests {
         for l in LOCALES.iter().skip(1) {
             let c = l.texts();
             let mut lines = HashSet::new();
-            for line in l.source.lines().filter(|l| !l.starts_with('@')) {
+            for line in l.unpacked().lines().filter(|l| !l.starts_with('@')) {
                 let (key, value) = line.split_once(" = ").expect("invalid translation entry");
                 assert!(lines.insert(key), "{}: duplicate key: {key}", l.code);
                 assert!(!value.trim().is_empty(), "{}: empty translation: {key}", l.code);

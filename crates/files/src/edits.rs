@@ -91,6 +91,7 @@ pub(super) unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: 
             return 0; // WM_CHAR swallowed so there is no beep
         }
         if m == WM_CHAR && wp == CTRL_BACKSPACE { delete_word(h); return 0; }
-        CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(EDIT_OLD.load(std::sync::atomic::Ordering::Relaxed)), h, m, wp, lp)
+        let result = CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(EDIT_OLD.load(std::sync::atomic::Ordering::Relaxed)), h, m, wp, lp);
+        result
     }
 }

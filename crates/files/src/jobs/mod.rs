@@ -266,7 +266,7 @@ pub(crate) use volume::{clear_seek_cache, seek_penalty, long_path};
 #[cfg(test)]
 use volume::{BIG, SEEK_CACHE, copy_file, copy_product, drive_slot};
 pub use walk::{free_name, can_fast_copy, clashes, is_folder_link, writable, same_volume};
-pub(crate) use walk::{JobDone, inside, is_itself};
+pub(crate) use walk::{JobDone, inside, is_itself, twins};
 pub(crate) use shell::ShellJob;
 #[cfg(test)]
 use walk::{JobProduct, job_done, outermost, path_inside, walk, walk_in};

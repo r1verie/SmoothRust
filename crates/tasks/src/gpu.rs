@@ -198,14 +198,61 @@ impl AdapterKey {
 
 
 /// Видеоадаптеры (кроме программного Microsoft Basic Render Driver) в порядке DXGI.
+/// Without the level of Direct3D, which takes far longer than everything else: see `levels`.
 pub fn adapters() -> Vec<Adapter> {
     let mut out = vec![];
     let mut keys: Vec<AdapterKey> = vec![];
     let locs = locations();
+    each_adapter(|_, d| {
+        let w: Vec<u16> = d[..256].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+        let name = String::from_utf16_lossy(&w);
+        let u64_at = |o: usize| u64::from_le_bytes(d[o..o + 8].try_into().unwrap());
+        let flags = u32::from_le_bytes([d[304], d[305], d[306], d[307]]);
+        let luid = luid_of(d);
+        let key = AdapterKey { name: name.clone(), dedicated: u64_at(272), shared: u64_at(288), address: adapter_address(luid) };
+        // одна карта под несколькими adapter ID — дубль; две одинаковые карты различаются адресом
+        let dup = keys.iter().any(|k| k.same(&key));
+        if flags & 2 == 0 && !dup && !name.to_lowercase().contains("basic render") {
+            let location = key.address.and_then(|a| locs.iter().find(|l| l.1 == a)).or_else(|| locs.iter().find(|l| l.0.eq_ignore_ascii_case(&name))).map(|l| l.2.clone()).unwrap_or_default();
+            keys.push(key);
+            out.push(Adapter {
+                location,
+                dx: String::new(),
+                vendor: u32::from_le_bytes([d[256], d[257], d[258], d[259]]),
+                luid,
+                dedicated: u64_at(272),
+                shared: u64_at(288),
+                name,
+                npu: false,
+                software: (flags & 3) != 0,
+            });
+        }
+    });
+    out
+}
+
+/// The level of Direct3D of each of these. Loads the driver of every one: hundreds of milliseconds, in which no other
+/// thread of the program can start.
+pub fn levels(of: &[(u32, i32)]) -> Vec<((u32, i32), String)> {
+    let mut out = vec![];
+    each_adapter(|ad, d| {
+        let luid = luid_of(d);
+        if of.contains(&luid) {
+            out.push((luid, directx_level(ad)));
+        }
+    });
+    out
+}
+
+fn luid_of(d: &[u8; 312]) -> (u32, i32) {
+    (u32::from_le_bytes([d[296], d[297], d[298], d[299]]), i32::from_le_bytes([d[300], d[301], d[302], d[303]]))
+}
+
+fn each_adapter(mut f: impl FnMut(*mut c_void, &[u8; 312])) {
     unsafe {
         let mut factory: *mut c_void = null_mut();
         if CreateDXGIFactory1(&IID_IDXGIFACTORY1, &mut factory) != 0 || factory.is_null() {
-            return out;
+            return;
         }
         let enum1: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 = vtbl(factory, 12);
         let mut i = 0;
@@ -219,35 +266,12 @@ pub fn adapters() -> Vec<Adapter> {
             let mut d = [0u8; 312];
             let get_desc1: unsafe extern "system" fn(*mut c_void, *mut u8) -> i32 = vtbl(ad, 10);
             if get_desc1(ad, d.as_mut_ptr()) == 0 {
-                let w: Vec<u16> = d[..256].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
-                let name = String::from_utf16_lossy(&w);
-                let u64_at = |o: usize| u64::from_le_bytes(d[o..o + 8].try_into().unwrap());
-                let flags = u32::from_le_bytes([d[304], d[305], d[306], d[307]]);
-                let luid = (u32::from_le_bytes([d[296], d[297], d[298], d[299]]), i32::from_le_bytes([d[300], d[301], d[302], d[303]]));
-                let key = AdapterKey { name: name.clone(), dedicated: u64_at(272), shared: u64_at(288), address: adapter_address(luid) };
-                // одна карта под несколькими adapter ID — дубль; две одинаковые карты различаются адресом (#59, #1152)
-                let dup = keys.iter().any(|k| k.same(&key));
-                if flags & 2 == 0 && !dup && !name.to_lowercase().contains("basic render") {
-                    let location = key.address.and_then(|a| locs.iter().find(|l| l.1 == a)).or_else(|| locs.iter().find(|l| l.0.eq_ignore_ascii_case(&name))).map(|l| l.2.clone()).unwrap_or_default();
-                    keys.push(key);
-                    out.push(Adapter {
-                        location,
-                        dx: directx_level(ad),
-                        vendor: u32::from_le_bytes([d[256], d[257], d[258], d[259]]),
-                        luid,
-                        dedicated: u64_at(272),
-                        shared: u64_at(288),
-                        name,
-                        npu: false,
-                        software: (flags & 3) != 0,
-                    });
-                }
+                f(ad, &d);
             }
             release(ad);
         }
         release(factory);
     }
-    out
 }
 
 #[cfg(test)]
@@ -281,7 +305,9 @@ mod tests {
         assert!(!a.is_empty(), "DXGI должен вернуть хотя бы один адаптер");
         for g in &a {
             eprintln!("{g:?} temp={:?}", temperature(g.luid));
-            assert!(!g.name.is_empty() && g.dx.starts_with("DirectX"), "{g:?}");
+            assert!(!g.name.is_empty() && g.dx.is_empty(), "{g:?}");
         }
+        let l = levels(&a.iter().map(|g| g.luid).collect::<Vec<_>>());
+        assert!(l.len() == a.len() && l.iter().all(|(_, dx)| dx.starts_with("DirectX")), "{l:?}");
     }
 }

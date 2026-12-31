@@ -176,6 +176,10 @@ fn make_room(exe: &Path) {
         let _ = aside(exe).find(|f| (!f.exists() || std::fs::remove_file(f).is_ok()) && std::fs::rename(&old, f).is_ok());
     }
 }
+/// Does this copy of us start?
+pub fn works(exe: &Path) -> bool {
+    says(exe).is_some_and(|s| s.starts_with(smooth_core::APP))
+}
 /// What a program answers to `--version`, if it does so within a moment.
 fn says(exe: &Path) -> Option<String> {
     let mut p = Command::new(exe).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;

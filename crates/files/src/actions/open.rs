@@ -116,6 +116,10 @@ pub(crate) unsafe fn shell_execute_path(hw: HWND, path: &Path, params: Option<&s
                 }
             }
             ShellVerbPlan::OpenThenDefault => {
+                // "Pick an app" is a program of its own. As the owner of its window ours waits together with it, and does
+                // not answer when that one is slow. Only the question about administrator rights needs an owner.
+                let asks = path.extension().is_some_and(|e| ["exe", "lnk", "msi", "bat", "cmd", "com", "msc", "scr", "cpl", "reg"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+                let hw = if asks { hw } else { ptr::null_mut() };
                 let r = ShellExecuteW(hw, w("open").as_ptr(), file.as_ptr(), params_ptr, dir_ptr, SW_SHOWNORMAL);
                 if try_default_verb(r as isize, windows_sys::Win32::Foundation::GetLastError()) {
                     // a type that has no "open" verb keeps the default one

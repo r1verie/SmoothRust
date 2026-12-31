@@ -445,8 +445,8 @@ mod tests {
     fn a_folder_is_grouped_by_one_thing_and_older_markers_still_count() {
         assert_eq!(group_of_markers(false, false, false), None);
         assert_eq!(group_of_markers(false, true, false), Some(Group::Date));
-        assert_eq!(group_of_markers(true, false, false), Some(Group::Date)); // Downloads, untouched
-        assert_eq!(group_of_markers(true, true, false), None); // "off" there
+        assert_eq!(group_of_markers(true, false, false), None); // Downloads, untouched
+        assert_eq!(group_of_markers(true, true, false), Some(Group::Date));
         for downloads in [false, true] {
             for by in [None, Some(Group::Date), Some(Group::Type)] {
                 let (date, by_type) = markers_of_group(downloads, by);

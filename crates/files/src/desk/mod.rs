@@ -40,12 +40,26 @@ pub unsafe fn size_workerw(cw: i32, ch: i32) {
 }
 
 pub fn pos_file() -> PathBuf {
-    PathBuf::from(winrust_common::home::roaming().unwrap_or_default()).join(r"rust-explorer\desktop-icons.txt")
+    let file = PathBuf::from(winrust_common::home::roaming().unwrap_or_default()).join(r"rust-explorer\desktop-icons.txt");
+    // A zoomed layout must not invalidate the original Explorer snapshot.
+    if file.with_file_name("windows-grid.txt").is_file() {
+        file.with_file_name(format!("desktop-icons-scale-{}.txt", desktop_scale()))
+    } else { file }
 }
 
 /// Saved icon positions: name -> (x, y), from the top left of the primary monitor's icon area.
 fn saved() -> HashMap<String, (i32, i32)> {
-    fs::read_to_string(pos_file()).unwrap_or_default().lines().filter_map(|l| {
+    let file = pos_file();
+    if file.is_file() && file.with_file_name("windows-grid.txt").is_file() {
+        return read_positions(&file);
+    }
+    let source = [file.with_file_name("desktop-icons.txt"), file.with_file_name("windows-layout.txt"), file.with_file_name("windows-layout-v2.txt"), file.with_file_name("windows-layout-v4.txt"), file.with_file_name("windows-layout-v5.txt"), file]
+        .into_iter().max_by_key(|path| fs::metadata(path).and_then(|m| m.modified()).ok()).unwrap_or_default();
+    read_positions(&source)
+}
+
+fn read_positions(source: &Path) -> HashMap<String, (i32, i32)> {
+    fs::read_to_string(source).unwrap_or_default().lines().filter_map(|l| {
         let mut p = l.splitn(3, '\t');
         Some((p.next()?.parse().ok()?, p.next()?.parse().ok()?, p.next()?.to_string()))
     }).map(|(x, y, n): (i32, i32, String)| (n, (x, y))).collect()
@@ -164,7 +178,7 @@ fn work_area(m: RECT, (vx, vy): (i32, i32)) -> RECT {
 
 /// The icon grid: cell size, and the cells that lie wholly on a monitor, in the order new icons take them.
 /// `edge`: the x of the cells in a monitor's last column that is a little too narrow and is moved left to fit (#1459).
-struct Grid { cx: i32, cy: i32, cells: Vec<(i32, i32)>, edge: HashMap<(i32, i32), i32>, areas: Vec<(i32, i32, i32, i32)> }
+struct Grid { cx: i32, cy: i32, cells: Vec<(i32, i32)>, edge: HashMap<(i32, i32), (i32, i32)>, areas: Vec<(i32, i32, i32, i32)> }
 
 impl Grid {
     fn of(list: HWND) -> Grid {
@@ -185,27 +199,45 @@ impl Grid {
     /// `areas`: (left, top, right, bottom), the primary one first.
     fn new(cx: i32, cy: i32, areas: &[(i32, i32, i32, i32)]) -> Grid {
         let (mut cells, mut edge) = (vec![], HashMap::new());
+        let mut occupied = HashSet::new();
         for &(l, t, r, b) in areas {
-            let (first, end) = ((l + cx - 1).div_euclid(cx), r.div_euclid(cx));
-            let rows = (t + cy - 1).div_euclid(cy)..b.div_euclid(cy);
-            for c in first..end {
-                cells.extend(rows.clone().map(|row| (c, row)));
-            }
-            // 5/6 of a cell left at the right edge: one more column, flush with it. A full label is about that wide, so what
-            // overlaps is the empty rims of the last two columns
-            if first < end && (r - end * cx) * 6 >= cx * 5 {
-                cells.extend(rows.clone().map(|row| (end, row)));
-                edge.extend(rows.map(|row| ((end, row), r - cx)));
+            let (first_c, first_r) = ((l + cx - 1).div_euclid(cx), (t + cy - 1).div_euclid(cy));
+            let (cols, rows) = ((r - l + cx / 6) / cx, (b - t + cy / 6) / cy);
+            for col in 0..cols {
+                for row in 0..rows {
+                    let cell = (first_c + col, first_r + row);
+                    let x = if col == cols - 1 && cols > 1 && (r - l - cols * cx) <= cx / 2 {
+                        r - cx
+                    } else { l + col * cx };
+                    let y = (t + row * cy).min(b - cy).max(t);
+                    if occupied.insert(cell) {
+                        cells.push(cell);
+                        if (x, y) != (cell.0 * cx, cell.1 * cy) {
+                            edge.insert(cell, (x, y));
+                        }
+                    }
+                }
             }
         }
         Grid { cx, cy, cells, edge, areas: areas.to_vec() }
     }
-    fn nearest(&self, (x, y): (i32, i32)) -> (i32, i32) { ((x + self.cx / 2).div_euclid(self.cx), (y + self.cy / 2).div_euclid(self.cy)) }
+    fn nearest(&self, (x, y): (i32, i32)) -> (i32, i32) {
+        let grid = ((x + self.cx / 2).div_euclid(self.cx), (y + self.cy / 2).div_euclid(self.cy));
+        // Each screen is anchored at its own work-area origin rather than the primary grid.
+        self.cells.iter().copied().filter_map(|cell| {
+            let (a, b) = self.at(cell);
+            let (dx, dy) = ((a - x).abs(), (b - y).abs());
+            (dx <= self.cx / 2 && dy <= self.cy / 2).then_some((dx * dx + dy * dy, cell))
+        }).min_by_key(|&(distance, _)| distance).map_or(grid, |(_, cell)| cell)
+    }
     /// Nearest cell to a position; None if it is on no monitor (one was unplugged or got smaller).
     fn cell(&self, p: (i32, i32)) -> Option<(i32, i32)> {
+        if !self.areas.iter().any(|&(l, t, r, b)| p.0 >= l && p.0 < r && p.1 >= t && p.1 < b) {
+            return None;
+        }
         Some(self.nearest(p)).filter(|c| self.cells.contains(c))
     }
-    fn at(&self, (c, r): (i32, i32)) -> (i32, i32) { (self.edge.get(&(c, r)).copied().unwrap_or(c * self.cx), r * self.cy) }
+    fn at(&self, (c, r): (i32, i32)) -> (i32, i32) { self.edge.get(&(c, r)).copied().unwrap_or((c * self.cx, r * self.cy)) }
     /// Free cell nearest to `want`; with no wish the first free one going down the columns, like Windows.
     fn free(&self, taken: &HashSet<(i32, i32)>, want: Option<(i32, i32)>) -> (i32, i32) {
         let mut all = self.cells.iter().copied().filter(|c| !taken.contains(c));
@@ -249,13 +281,53 @@ fn layout_grid(list: HWND, persist_new: bool) {
     let names = names();
     // not filled yet: saving now would wipe the saved positions
     if names.is_empty() || put(list, LVM_GETITEMCOUNT, 0, 0) as usize != names.len() { return; }
-    let (g, mut old) = (Grid::of(list), saved());
+    let g = Grid::of(list);
+    windows_layout::import(&names, &g);
+    let mut old = saved();
+    let local = pos_file();
+    let snapshot = local.with_file_name("windows-screen-positions.txt");
+    let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    let exact = if crate::desktop::windows_grid().is_some() && modified(&snapshot) >= modified(&local) {
+        read_positions(&snapshot)
+    } else {
+        HashMap::new()
+    };
     // just created here: a saved cell under its name is a deleted file's
     let pending = place::take_pending_area_pt(list, &names);
     let stale = pending.as_ref().and_then(|(n, _)| names.iter().find(|name| name.eq_ignore_ascii_case(n))).filter(|n| old.remove(*n).is_some());
     let mut taken = HashSet::new();
     let mut later = vec![];
-    for (i, name) in names.iter().enumerate() {
+    // Reserve all live Explorer positions first. An item known only to the
+    // fallback layout must never be able to displace or cover one of them.
+    let mut ordered: Vec<_> = names.iter().enumerate().collect();
+    if !exact.is_empty() {
+        ordered.sort_by_key(|(_, name)| !exact.contains_key(*name));
+    }
+    for (i, name) in ordered {
+        if let Some(&(x, y)) = exact.get(name).filter(|_| pending.as_ref().is_none_or(|(new, _)| new != name)) {
+            let placed = unsafe {
+                use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
+                let mut point = POINT { x, y };
+                if MonitorFromPoint(point, MONITOR_DEFAULTTONULL).is_null() || ScreenToClient(list, &mut point) == 0 {
+                    false
+                } else {
+                    let origin = origin();
+                    let pad = inset(list);
+                    let local = (point.x - origin.0 - pad, point.y - origin.1);
+                    let aligned = g.at(g.nearest(local)).0;
+                    if aligned > local.0 && aligned - local.0 <= g.cx / 2
+                        && g.areas.iter().any(|a| a.2 == aligned + g.cx && local.0 >= a.0) {
+                        point.x += aligned - local.0;
+                    }
+                    put(list, LVM_SETITEMPOSITION32, i, &point as *const _ as isize);
+                    true
+                }
+            };
+            if placed {
+                if !taken.insert(g.nearest(pos(list, i))) { later.push(i); }
+                continue;
+            }
+        }
         match old.get(name).and_then(|&p| place::loose_cell(&g, p)).filter(|c| !taken.contains(c)) {
             Some(c) => { taken.insert(c); set_pos(list, i, g.at(c)); }
             None => later.push(i),
@@ -267,7 +339,7 @@ fn layout_grid(list: HWND, persist_new: bool) {
     }
     // a screen not settled yet (boot) must not overwrite existing saved positions (#288): keep the file untouched;
     // for partial `later`, append only the newly created entries so renames keep their cell (#1763)
-    if persist_new && !RENAMING.load(Relaxed) {
+    if persist_new && exact.is_empty() && !RENAMING.load(Relaxed) {
         if plan.only_new { save(list); }
         else if !plan.new_entries.is_empty() { layouts::add_positions(list, &plan.new_entries, stale.map(String::as_str)); }
     }
@@ -281,11 +353,13 @@ mod drag;
 mod place;
 mod wallpaper;
 mod wallpaper_we;
+mod windows_layout;
 pub use drag::{drag_end, drag_icon, drag_preview_begin, drag_start, dragging, dropped_here, forget_if_cancelled};
 pub(crate) use drag::inserting;
 pub(super) use drag::{drag_update_preview_at, hide_preview_ghost};
 pub(crate) use place::expect_new_at;
-pub use wallpaper::{check_live, check_work_area, context_key, context_menu, defview_proc, erase, list_offset, place_list, spawn_workerw, work_area_changed, workerw_proc};
+pub(crate) use windows_layout::primary_grid as windows_primary_grid;
+pub use wallpaper::{check_live, check_work_area, context_key, context_menu, defview_proc, erase, list_offset, live_asked, place_list, spawn_workerw, work_area_changed, workerw_proc};
 #[cfg(test)]
 use wallpaper::wallpaper_region;
 
@@ -325,6 +399,9 @@ mod tests {
 
     #[test]
     fn last_column_reaches_the_right_edge() {
+        let small = Grid::new(76, 68, &[(0,0,1920,1032)]);
+        assert_eq!(small.at((24,0)),(1844,0));
+        assert_eq!(small.cell((1824,0)),Some((24,0)));
         // #1459: 2560x1600 at 150 %, Medium: 21 cells of 117 px leave 103 px free, and no icon could be put there
         let g = Grid::new(117, 144, &[(0, 0, 2560, 1500)]);
         assert_eq!(g.at((20, 0)), (2340, 0));
@@ -336,7 +413,7 @@ mod tests {
         assert_eq!(Grid::new(78, 98, &[(0, 0, 1920, 1000)]).cell((1872, 0)), None);
         // a second monitor to the right keeps its own first column
         let g = Grid::new(117, 144, &[(0, 0, 2560, 1500), (2560, 0, 4480, 1000)]);
-        assert_eq!(g.at((22, 0)), (22 * 117, 0));
+        assert_eq!(g.at((22, 0)), (2560, 0));
         // whatever the width: the cells are on the screen and map back to themselves
         for (width, cell) in (300..4000).step_by(7).flat_map(|w| [76, 78, 92, 117, 138].map(|c| (w, c))) {
             let g = Grid::new(cell, 90, &[(0, 0, width, 90)]);
@@ -369,7 +446,7 @@ mod tests {
     fn grid_spans_monitors() {
         // primary 200x180, one monitor left of it that does not start on a cell edge
         let g = Grid::new(100, 90, &[(0, 0, 200, 180), (-250, 0, -10, 90)]);
-        assert_eq!(g.cell((-200, 0)), Some((-2, 0)));
+        assert_eq!(g.cell((-250, 0)), Some((-2, 0)));
         assert_eq!(g.cell((-300, 0)), None); // that cell would stick out of the left monitor
         assert_eq!(g.cell((200, 0)), None); // right of the primary there is nothing
         let mut taken = HashSet::new();

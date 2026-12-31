@@ -404,7 +404,7 @@ pub fn shot(ui: &mut Ui) {
         ui.p.fill(r, 26.0, smooth_core::color::Color::BLACK.alpha(0.55));
         ui.sign(g::PLAY, r, 20.0, smooth_core::color::Color::WHITE);
     }
-    let (what, act) = if film { (tr("Play"), Act::Url(p.into())) } else { (tr("Draw on it"), Act::Edit(p.into())) };
+    let (what, act) = if film { (tr("Play"), Act::Url(p.into())) } else { (tr("Open"), Act::Url(p.into())) };
     let s = ui.spot(a, &format!("{}: {what}", shot_name(st)), 18.0, act);
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);

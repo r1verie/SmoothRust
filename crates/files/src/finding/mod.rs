@@ -117,8 +117,7 @@ fn prepare_search_list(h: HWND, q: &str, rows: Vec<Row>, where_: &str, more: &st
     list_view(list, false);
     unsafe { ui::measure_columns(list, false) };
 
-    put(list, LVM_DELETEALLITEMS, 0, 0);
-    put(list, LVM_SETITEMCOUNT, n, 0);
+    listing::all_new(list, n);
     unsafe { InvalidateRect(list, ptr::null(), 1) };
     details::refresh();
 }

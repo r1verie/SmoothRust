@@ -40,7 +40,7 @@ pub(super) fn invalidate_corners() {
 pub(super) fn square_with(s: Style, c: Corners) -> bool {
     match c {
         _ if s == Style::Win98 => true,
-        Corners::Style => s == Style::Terminal,
+        Corners::Style => s == Style::Terminal || crate::home::look().is_some_and(|l| l.square),
         Corners::Round => false,
         Corners::Square => true,
     }

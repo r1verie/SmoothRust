@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::Looks;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{click_named, face, lines, tag_words, Click, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -10,6 +10,9 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime};
 use windows::core::*;
+use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+use windows::Win32::UI::Notifications::INotificationActivationCallback;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -23,8 +26,8 @@ pub struct Note {
     /// Seconds since 1970, UTC.
     pub at: i64,
     pub face: Option<Face>,
-    /// Where a click leads, when the notification says so itself.
-    pub link: Option<String>,
+    /// What a click does, when the notification says so itself.
+    pub click: Option<Click>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -62,11 +65,11 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
 /// from the last time.
 fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
-    const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
+    const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime, n.Tag FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
     let db = Db::open(&database()?)?;
     let mut out = vec![];
     for id in ids {
-        let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
+        let Some([xml, sender, at, tag]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 4]>::try_from(r).ok()) else { continue };
         let mut lines = lines(&xml);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {
@@ -77,7 +80,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             body: lines.join("\n"),
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
-            link: link(&xml),
+            click: click_named(&xml, &tag),
         });
     }
     Some(out)
@@ -122,8 +125,32 @@ fn ask(n: &UserNotification) -> Result<Note> {
         body: lines.join("\n"),
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
-        link: None,
+        click: None,
     })
+}
+
+/// Tell a program which of its notifications was clicked, so that it can go to the right place, as the banners of Windows
+/// do. It is started if it does not run. `false` when it named nobody to tell, or would not know what is meant.
+pub fn clicked(aumid: &str, click: &Click) -> bool {
+    let Some(class) = crate::apps::listener(aumid) else { return false };
+    let words = match click {
+        Click::Tell(words) => words.clone(),
+        Click::Named(tag) if by_name(&class) => tag_words(tag).unwrap_or_default(),
+        _ => return false,
+    };
+    !words.is_empty() && tell(&class, aumid, &words).is_ok()
+}
+/// Whether this class goes by the names of notifications. Electron writes this about each that it registers.
+fn by_name(class: &GUID) -> bool {
+    crate::util::reg_text(HKEY_CURRENT_USER, &format!(r"Software\Classes\CLSID\{{{class:?}}}"), "").is_some_and(|name| name == "Electron Notification Activator")
+}
+fn tell(class: &GUID, aumid: &str, words: &str) -> Result<()> {
+    unsafe {
+        let who: INotificationActivationCallback = CoCreateInstance(class, None, CLSCTX_LOCAL_SERVER)?;
+        // It may come to the front.
+        let _ = CoAllowSetForegroundWindow(&who, None);
+        who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &[])
+    }
 }
 
 /// Windows does not let every program take a notification off its list, so we remember what was dismissed.
@@ -245,7 +272,7 @@ mod tests {
     #[test]
     fn dismissed_ones_stay_away() {
         let file = std::env::temp_dir().join(format!("smooth-dismissed-{}.txt", std::process::id()));
-        let note = |id, at| Note { id, app: String::new(), aumid: String::new(), title: "a".into(), body: String::new(), at, face: None, link: None };
+        let note = |id, at| Note { id, app: String::new(), aumid: String::new(), title: "a".into(), body: String::new(), at, face: None, click: None };
         Dismissed::load(file.clone()).add([(1, 10), (2, 20)].into_iter());
         // After a restart.
         let mut d = Dismissed::load(file.clone());

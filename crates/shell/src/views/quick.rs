@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::{own, tr};
@@ -12,7 +12,7 @@ const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 
 fn tray(st: &State) -> Vec<usize> {
-    st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
+    st.tray.iter().enumerate().filter(|(_, i)| i.available() || st.cfg.bar.all_tray_icons && i.image.is_some() && !i.of_windows()).map(|(i, _)| i).collect()
 }
 
 /// Those that are not on the bar already.
@@ -63,9 +63,9 @@ fn brightness_never_controls_a_different_screen() {
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
-            let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
+            let sliders = if brightness(st, ctx).is_some() { 96.0 } else { 120.0 };
             let n = background(st, ctx).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if !tray(st).is_empty() { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders + 2.0 * 66.0 + 8.0 + 12.0 + if !tray(st).is_empty() { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
@@ -200,8 +200,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
         ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
-        a.cut_top(10.0);
+    } else {
+        wide(ui, a.cut_top(62.0), g::SUN, tr("Brightness"), tr("Open display settings"), false,
+            Act::Url("ms-settings:display".into()), None);
     }
+    a.cut_top(10.0);
     let mut volume = a.cut_top(38.0);
     let button = volume.cut_right(38.0);
     volume.cut_right(6.0);
@@ -242,7 +245,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0).center(32.0, 32.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0).center(32.0, 32.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
     if let Some(b) = &st.battery {
-        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
+        battery(ui, foot.cut_left(26.0), b);
         foot.cut_left(6.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
         ui.text(&(smooth_core::i18n::percent(b.percent) + &left), foot, 12.5, 400, c.dim);
@@ -439,14 +442,27 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
+                let row = a.cut_top(48.0).inset(0.0, 2.0);
+                // Sound devices can be connected from here; for the rest there are the settings of Windows.
+                let act = if d.audio { Act::Link(d.name.clone(), !d.connected) } else { Act::Url("ms-settings:bluetooth".into()) };
+                let spot = ui.spot(row, &d.name, 12.0, act);
+                spot.role = Role::Toggle(d.connected);
+                spot.alt = Act::Open(What::Menu(Menu::Bluetooth(d.name.clone())));
+                let mut r = row.inset(12.0, 0.0);
                 ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
                 r.cut_left(12.0);
                 if let Some(b) = d.battery {
                     ui.right(&smooth_core::i18n::percent(b), r.cut_right(44.0), 12.5, 600, c.dim);
                 }
                 ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                let (state, color) = if st.net.linking.as_deref() == Some(&d.name) {
+                    (if d.connected { tr("Disconnecting…") } else { tr("Connecting…") }, c.dim)
+                } else if !d.connected && st.net.unlinked.as_deref() == Some(&d.name) {
+                    (tr("Could not connect"), c.warn)
+                } else {
+                    (if d.connected { tr("Connected") } else { tr("Paired") }, c.dim)
+                };
+                ui.text(state, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, color);
             }
         }
         Quick::Sound => {

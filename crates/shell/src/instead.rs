@@ -42,14 +42,18 @@ fn line() -> Option<String> {
 fn ours(line: &str) -> bool {
     line.ends_with(&format!("\" {FLAG}"))
 }
+/// In permanent mode the place is taken for good (`permanent.rs`), and not by the helper.
+fn fixed(line: &str) -> bool {
+    line.to_lowercase().contains(r"\smooth-shell.exe")
+}
 fn take() {
     let set = util::reg_text(HKEY_LOCAL_MACHINE, &key(), "Debugger");
-    if let Some(line) = line().filter(|_| set.as_deref().is_none_or(ours)) {
+    if let Some(line) = line().filter(|_| set.as_deref().is_none_or(|l| ours(l) && !fixed(l))) {
         let _ = util::reg_volatile(HKEY_LOCAL_MACHINE, OPTIONS, PROGRAM).and_then(|_| util::reg_set_text(HKEY_LOCAL_MACHINE, &key(), "Debugger", &line));
     }
 }
 pub fn give() {
-    if util::reg_text(HKEY_LOCAL_MACHINE, &key(), "Debugger").is_some_and(|l| ours(&l)) {
+    if util::reg_text(HKEY_LOCAL_MACHINE, &key(), "Debugger").is_some_and(|l| ours(&l) && !fixed(&l)) {
         util::reg_delete(HKEY_LOCAL_MACHINE, &key(), "Debugger");
     }
 }
@@ -80,6 +84,10 @@ pub fn keep(host: HWND, bar: HANDLE) {
 /// Started by Windows in place of its Task Manager: `taskmgr.exe` and what it was to be told.
 pub fn asked(args: &[String]) {
     let rest = args.get(1..).unwrap_or_default().join(" ");
+    // There is no other one then, whatever the bar is doing.
+    if smooth_platform::shell::there() && crate::intercept::ours(crate::parts::TASKS) {
+        return;
+    }
     let bar = win::running().filter(|h| wished(*h) && !unsafe { IsHungAppWindow(*h) }.as_bool());
     // The settings of Windows ask for its page about startup.
     if let Some(h) = bar.filter(|_| !rest.to_lowercase().contains("/startup")) {
@@ -100,7 +108,8 @@ mod tests {
     use super::*;
     #[test]
     fn only_our_own_is_taken_back() {
-        assert!(ours(&line().unwrap()));
+        assert!(ours(&line().unwrap()) && !fixed(&line().unwrap()));
+        assert!(fixed(r#""C:\Program Files\Smooth\smooth-shell.exe" --taskmgr"#));
         assert!(!ours(r#""C:\Tools\procexp64.exe""#));
         assert!(!ours(r#""C:\Tools\other.exe" --taskmgr /x"#));
     }

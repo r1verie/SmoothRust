@@ -93,49 +93,6 @@ static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 static CLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static IN_MOVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // a fence drag is applying SetWindowPos right now
 static ICONS: Mutex<Vec<(String, i32)>> = Mutex::new(Vec::new()); // file path -> system image-list index, kept while the session runs
-pub(crate) const WM_PROBE: u32 = crate::wm::WM_FENCE_PROBE; // watchdog -> chrome: "are you still pumping messages?"
-pub(crate) static PROBE_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The UI-thread hang watchdog: posts a probe to the chrome every 500 ms; if the chrome does not answer within 1.5 s
-/// the UI thread is stuck. The watchdog thread is independent of the UI thread, so it survives the hang and writes a
-/// minidump (stacks + modules) of the whole process once per hang, for post-mortem analysis.
-pub(super) fn start_hang_watchdog(chrome: isize) {
-    std::thread::spawn(move || unsafe {
-        let chrome = chrome as *mut std::ffi::c_void;
-        let pid = std::process::id() as u32;
-        let mut dumped = 0usize;
-        loop {
-            windows_sys::Win32::System::Threading::Sleep(500);
-            PROBE_DONE.store(false, Relaxed);
-            PostMessageW(chrome, WM_PROBE, 0, 0);
-            let mut hung = true;
-            for _ in 0..6 {
-                windows_sys::Win32::System::Threading::Sleep(250);
-                if PROBE_DONE.swap(false, Relaxed) { hung = false; break; }
-            }
-            if !hung { continue; }
-            trace(&format!("UI THREAD UNRESPONSIVE >1.5s (probe #{})", dumped + 1));
-            if dumped >= 3 { continue; } // three dumps per instance are plenty
-            dumped += 1;
-            let Some(dir) = env::var_os("APPDATA") else { continue };
-            let path = PathBuf::from(dir).join(format!(r"WinRust\selfhang-{}.dmp", dumped));
-            use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_WRITE_THROUGH};
-            let hfile = CreateFileW(windows::core::PCWSTR(w(&path.to_string_lossy()).as_ptr()), 0x40000000, windows::Win32::Storage::FileSystem::FILE_SHARE_READ, None, windows::Win32::Storage::FileSystem::CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, None);
-            match hfile {
-                Ok(hf) => {
-                    let dump = windows::Win32::System::Diagnostics::Debug::MiniDumpWriteDump(
-                        windows::Win32::Foundation::HANDLE(windows_sys::Win32::System::Threading::GetCurrentProcess() as *mut _), pid, hf,
-                        windows::Win32::System::Diagnostics::Debug::MINIDUMP_TYPE(0),
-                        None, None, None,
-                    );
-                    let _ = windows::Win32::Foundation::CloseHandle(hf);
-                    trace(&format!("self minidump ok={} -> {}", dump.is_ok() as u8, path.display()));
-                }
-                Err(e) => trace(&format!("self minidump create failed: {e}")),
-            }
-        }
-    });
-}
 
 /// Crash/diagnosis trace for the fence windows: one line per tracked event into %APPDATA%\WinRust\fence-trace.log.
 pub(crate) fn trace(msg: &str) {

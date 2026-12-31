@@ -36,14 +36,25 @@ fn value() -> Option<String> {
 }
 
 /// The picture to show: the WallPaper value, else Explorer's own decoded copy (Spotlight, slideshow and a moved or deleted
-/// source still leave it). None = a solid colour.
+/// source still leave it). None = a solid colour: the value is there and empty.
 fn source() -> Option<PathBuf> {
     let transcoded = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Microsoft\Windows\Themes\TranscodedWallpaper"));
-    value().map(PathBuf::from).into_iter().chain(transcoded).find(|p| p.is_file())
+    let chosen = value();
+    if chosen.is_none() && crate::reg::get_text(r"HKCU\Control Panel\Desktop", "WallPaper").is_some() {
+        return None;
+    }
+    chosen.map(PathBuf::from).into_iter().chain(transcoded).find(|p| p.is_file())
 }
 
-fn copy_path() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|b| PathBuf::from(b).join("rs-shell").join("wallpaper.bmp"))
+/// The picture as the desktop paints it.
+pub fn copy_path() -> Option<PathBuf> {
+    crate::home::local().map(|b| PathBuf::from(b).join("rs-shell").join("wallpaper.bmp"))
+}
+
+/// What the copy was made of: a file, and when that was written.
+fn made_of(src: &Path) -> String {
+    let time = modified(src).and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+    format!("{time} {}", src.display())
 }
 
 fn modified(p: &Path) -> Option<SystemTime> {
@@ -259,13 +270,19 @@ pub fn bitmap(p: &Path) -> isize {
 /// then pointed Windows at a file that did not exist, and the desktop went black until the next reboot (#108, #111).
 /// `changed`: the wallpaper was just switched, so the copy is stale even if the new picture is an older file.
 pub fn bmp(changed: bool) -> Option<PathBuf> {
-    let src = source()?;
     let dst = copy_path()?;
+    let note = dst.with_extension("txt");
+    let Some(src) = source() else {
+        let _ = std::fs::remove_file(&dst); // a plain colour now
+        return None;
+    };
     // the system wallpaper may be our own copy (rs-shell sets it): removing it here would delete the source
     if src.to_string_lossy().eq_ignore_ascii_case(&dst.to_string_lossy()) {
         return Some(src);
     }
     std::fs::create_dir_all(dst.parent()?).ok()?;
+    // the picture may have been switched, to an older file too, while Explorer had the desktop
+    let changed = changed || std::fs::read_to_string(&note).ok().is_none_or(|n| n != made_of(&src));
     if src.extension().is_some_and(|e| e.eq_ignore_ascii_case("bmp")) {
         let _ = std::fs::remove_file(&dst); // the desktop must not keep painting an old conversion
         let _ = std::fs::copy(&src, &dst);
@@ -274,6 +291,7 @@ pub fn bmp(changed: bool) -> Option<PathBuf> {
     if changed || !dst.is_file() || modified(&dst) < modified(&src) {
         let _ = std::fs::remove_file(&dst);
         to_bmp(&src.to_string_lossy(), &dst);
+        let _ = std::fs::write(&note, made_of(&src));
     }
     dst.is_file().then_some(dst)
 }

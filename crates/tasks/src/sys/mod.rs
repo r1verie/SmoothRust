@@ -16,7 +16,7 @@ mod usage;
 
 pub use bounds::{bounds, place};
 pub use diag::{Spi, cpu_times_each, core_load, dpc_share, fold_cpu_times, hung_windows, totals, window_titles};
-pub use launch::{is_admin, properties, relaunch_as_admin, run_as_admin, run_elevated_task, run_task, run_unelevated, start_real_taskmgr, taskmgr_args};
+pub use launch::{is_admin, past_ifeo, properties, relaunch_as_admin, run_as_admin, run_elevated_task, run_task, run_unelevated, start_real_taskmgr, taskmgr_args};
 pub use process::{PRIORITIES, end, end_and_wait, ensure_priority, kill, half_the_cores, priority_class, priority_name, process_user, set_affinity, set_efficiency, set_priority, suspend};
 pub use usage::{Usage, process_usage, started};
 
@@ -136,7 +136,7 @@ pub fn set_titlebar(h: winapi::shared::windef::HWND, th: crate::ui::Theme) {
     // Windows 10 keeps the dark/light fallback when the Windows 11 colour attributes are unsupported.
     for (attr, value) in [
         (20, th.dark as u32), // DWMWA_USE_IMMERSIVE_DARK_MODE
-        (33, 2),              // DWMWA_WINDOW_CORNER_PREFERENCE: round
+        (33, if winrust_common::style::style().square() { 1 } else { 2 }), // DWMWA_WINDOW_CORNER_PREFERENCE
         (35, th.bg.c()),      // DWMWA_CAPTION_COLOR
         (36, th.text.c()),    // DWMWA_TEXT_COLOR
     ] {

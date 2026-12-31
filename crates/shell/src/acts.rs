@@ -5,11 +5,14 @@ use crate::overlay::{floats, grows_from, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::start::{StartPins, Tile};
+use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::toast::Click;
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -26,9 +29,39 @@ pub struct At {
 }
 
 impl App {
+    /// Windows asks for permission, and what has to be done takes a moment.
+    fn permanent(&mut self, on: bool) {
+        self.st.permanent.busy = true;
+        self.dirty |= topic::VIEW;
+        let link = self.link.clone();
+        util::thread("permanent", move || {
+            use crate::permanent::{ask, back, Outcome};
+            // The way back needs no question, as long as its task is there.
+            let result = if !on && back() { Outcome::Done } else { ask(on) };
+            if on && matches!(result, Outcome::Done) { rust_explorer::capture_windows_layout(); }
+            link.send(crate::jobs::Msg::Permanent(result));
+        });
+    }
+    pub fn permanent_done(&mut self, done: crate::permanent::Outcome) {
+        let p = &mut self.st.permanent;
+        (p.on, p.busy, p.later) = (crate::permanent::chosen(), false, false);
+        self.st.autostart = crate::install::autostart();
+        self.dirty |= topic::VIEW;
+        if done != crate::permanent::Outcome::Done {
+            self.say(tr("Permanent mode"), done.text());
+        }
+        // The question of Windows has closed the settings. What comes next stands there.
+        if !matches!(self.panel(), Some(What::Settings(_))) {
+            self.open(What::Settings(Page::General), None, None);
+        }
+        // What the bar takes only for as long as it runs may have been undone with the rest.
+        self.take_over();
+    }
     pub fn show_desktop(&mut self) {
         self.close(false);
-        if !taskbar::toggle_desktop() {
+        if self.st.permanent.active {
+            util::thread("desktop", winrust_common::desktop::toggle);
+        } else if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
     }
@@ -79,23 +112,37 @@ impl App {
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
-                    v.push(id);
+                    v.push(id.clone());
                 }
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.pins = Some(v);
+                    // It was hidden once, and is wanted again.
+                    c.bar.hidden_apps.retain(|h| *h != id);
+                });
             }
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
                 v.retain(|p| *p != id);
                 self.set(|c| c.bar.pins = Some(v));
             }
-            Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
-                v.retain(|p| *p != id);
-                if on {
-                    v.push(id);
-                }
-                self.set(|c| c.bar.start_pins = Some(v));
+            Act::StartPin(id, on) => self.arrange(|p| p.set_pin(&id, on)),
+            Act::StartTile(Tile::App(id)) => self.launch(id, false),
+            Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
+            Act::EditFolder(id) => {
+                self.show_folder(Some(id));
+                let Some(f) = self.st.start_folder() else { return };
+                let mut name = TextBox::new(&f.name);
+                name.select_all();
+                self.st.drafts.insert(Field::FolderName, name);
+                self.set_field(Some(Field::FolderName));
             }
+            Act::Ungroup(id) => self.arrange(|p| p.ungroup(id)),
+            Act::Group(app, with) => self.arrange(|p| {
+                p.group(&Tile::App(app), &with, tr("New folder"));
+            }),
+            Act::MoveOut(id, app) => self.arrange(|p| {
+                p.move_out(id, &app);
+            }),
             Act::Uninstall(id) => {
                 self.expect();
                 self.close(false);
@@ -106,7 +153,13 @@ impl App {
                     jobs::uninstall(&self.link, a);
                 }
             }
-            Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::HideApp(id) => {
+                // The way back is not where one would look for it: on the bar.
+                self.say(&format!("{}: {}", self.st.app_name(&id), tr("Hidden from the bar")), &format!("{} → {}", tr("Settings"), tr("Bar")));
+                self.set(|c| {
+                    if !c.bar.hidden_apps.contains(&id) { c.bar.hidden_apps.push(id); }
+                });
+            }
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -116,7 +169,7 @@ impl App {
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
-                    wins::close(h);
+                    self.genie_window(h, at.monitor, wins::close);
                 }
             }
             Act::EndTask(id) => {
@@ -139,7 +192,7 @@ impl App {
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
-                wins::close(h);
+                self.genie_window(h, at.monitor, wins::close);
                 self.st.wins.retain(|x| x.hwnd != h);
                 self.st.switch.retain(|x| *x != h);
                 self.switch_all.retain(|x| *x != h);
@@ -248,7 +301,8 @@ impl App {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 match note {
-                    Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
+                    Some(notify::Note { click: Some(Click::Open(l)), .. }) => self.act(Act::Url(l), at),
+                    Some(n) if n.click.is_some() && !n.aumid.is_empty() => self.hand_over(n),
                     Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
                     _ => {}
                 }
@@ -322,6 +376,14 @@ impl App {
                 self.st.net.bluetooth = Some(on);
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
+            }
+            Act::Link(name, on) => {
+                self.st.net.linking = Some(name.clone());
+                let _ = self.to.net.send(net::Cmd::Link(name, on));
+                self.dirty |= topic::NET;
+            }
+            Act::Prefer(name) => {
+                let _ = self.to.net.send(net::Cmd::Prefer(name));
             }
             Act::Connect(ssid, ask) => {
                 if ask {
@@ -413,7 +475,7 @@ impl App {
             Act::Files | Act::Tasks => {
                 self.expect();
                 self.close(false);
-                let g = &self.st.cfg.general;
+                let g = &self.st.general();
                 let files = matches!(a, Act::Files);
                 let own = if files { g.own_files } else { g.own_tasks };
                 util::thread("open", move || crate::parts::open(files, own));
@@ -425,10 +487,12 @@ impl App {
                     crate::tools::run(&line, admin);
                 });
             }
+            Act::Folder(util::Folder::Explorer) => self.act(Act::Files, at),
+            Act::Folder(f) => self.act(Act::Url(util::folder_target(f)), at),
             Act::Url(u) => {
                 self.expect();
                 self.close(false);
-                let own = self.st.cfg.general.own_files;
+                let own = self.st.general().own_files;
                 util::thread("open", move || {
                     if !(own && crate::parts::folder(&u)) {
                         util::open(&u);
@@ -438,7 +502,7 @@ impl App {
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);
-                let own = self.st.cfg.general.own_files;
+                let own = self.st.general().own_files;
                 util::thread("open", move || if own { crate::parts::reveal(&p) } else { util::reveal(&p) });
             }
             Act::Copy(t) => {
@@ -453,8 +517,21 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
+            Act::Permanent(_) if self.st.permanent.busy => {}
+            Act::Permanent(on) => self.permanent(on),
+            Act::PermanentLater => {
+                self.st.permanent.later = true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Autostart(_) if self.st.permanent.fixed() => {}
             Act::Autostart(on) => {
-                if let Err(e) = crate::install::set_autostart(on) {
+                let done = crate::install::set_autostart(on);
+                if done.is_err() && !on {
+                    let link = self.link.clone();
+                    util::thread("autostart", move || {
+                        link.send(crate::jobs::Msg::Autostart(crate::install::end_autostart_as_admin()));
+                    });
+                } else if let Err(e) = done {
                     self.say(tr("That did not work"), &e.message());
                 }
                 self.st.autostart = crate::install::autostart();
@@ -475,6 +552,17 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
+            // The shell itself runs from a place of its own.
+            Act::Install(_) if self.st.permanent.fixed() => {}
+            Act::Install(on) => {
+                if let Err(e) = crate::install::begin(on) {
+                    self.say(tr("That did not work"), &e.message());
+                }
+            }
+            Act::Space(to) => {
+                crate::parts::set_space(to);
+                self.dirty |= topic::VIEW;
+            }
             Act::OwnZip(on) => {
                 crate::parts::set_own_zip(on);
                 self.st.own_zip = crate::parts::own_zip();
@@ -493,6 +581,7 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Update => self.update_now(),
+            Act::Quit if self.st.permanent.fixed() => {}
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
@@ -509,10 +598,34 @@ impl App {
         }
     }
 
-    fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
+    pub(crate) fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    /// A click on an app: start it, bring it forward, put it away, or go to its next window.
+    /// Where windows go to on this screen, in pixels of the desktop.
+    fn genie_goal(&self, monitor: isize) -> Option<(i32, i32)> {
+        let screen = self.screen(monitor)?;
+        let r = screen.island(Island::Apps).or_else(|| screen.island(Island::Pill))?;
+        Some((screen.m.x + (r.cx() * screen.scale).round() as i32, screen.m.y + (r.cy() * screen.scale).round() as i32))
+    }
+    /// A window was minimised, by whatever: its own button, a key, or the bar.
+    pub(crate) fn genie_minimised(&self, h: isize) {
+        if self.game || !self.st.cfg.look.genie || !self.st.look.animations {
+            return;
+        }
+        let Some(w) = self.st.wins.iter().find(|w| w.hwnd == h && !w.minimized) else { return };
+        if let Some(goal) = self.genie_goal(w.monitor) {
+            winrust_common::xfade::genie_minimised(h, goal);
+        }
+    }
+    pub(crate) fn genie_window(&self, h: isize, monitor: isize, action: fn(isize)) {
+        if self.st.cfg.look.genie && self.st.look.animations && wins::foreground() == h {
+            if let Some(goal) = self.genie_goal(monitor) {
+                return winrust_common::xfade::genie(h, goal, move || action(h));
+            }
+        }
+        action(h);
+    }
+
     fn app(&mut self, id: &str, monitor: isize) {
         let w = self.windows_of(id, monitor);
         let front = w.iter().position(|h| *h == self.st.active);
@@ -524,6 +637,7 @@ impl App {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
+                // Windows tells of it, and `genie_minimised` does the rest.
                 wins::minimize(w[i]);
             }
             Some(_) => {
@@ -537,6 +651,30 @@ impl App {
                 self.poke(id, Poke::Hop(STEP));
                 wins::activate(first);
             }
+        }
+    }
+    /// A click on a notification whose program finds the right place by itself, and comes to the front there. One that does
+    /// not listen has its window brought forward, as before.
+    fn hand_over(&mut self, n: notify::Note) {
+        let id = self.st.sender(&n);
+        self.expect();
+        self.close(false);
+        let link = self.link.clone();
+        util::thread("click", move || {
+            let heard = n.click.is_some_and(|c| notify::clicked(&n.aumid, &c));
+            if heard {
+                std::thread::sleep(Duration::from_millis(800));
+            }
+            link.send(crate::jobs::Msg::Told(id, heard));
+        });
+    }
+    /// It was told about the click, or could not be. A window that stays where it is has to be brought; a program that is
+    /// only starting would open two.
+    pub fn told(&mut self, id: &str, heard: bool) {
+        let front = wins::foreground();
+        let owns = |h: isize| self.st.owner.get(&h).is_some_and(|o| o == id);
+        if !heard || !owns(front) && self.st.wins.iter().any(|w| owns(w.hwnd)) {
+            self.show(id);
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
@@ -581,7 +719,7 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
-        let part = crate::parts::instead_of(&id, &self.st.apps).filter(|p| if *p == 0 { self.st.cfg.general.own_files } else { self.st.cfg.general.own_tasks });
+        let part = crate::parts::instead_of(&id, &self.st.apps).filter(|p| if *p == 0 { self.st.general().own_files } else { self.st.general().own_tasks });
         util::thread("launch", move || {
             if crate::parts::known(&id) {
                 crate::parts::launch(&id);
@@ -644,6 +782,31 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    /// Change what is pinned in Start. From the first change on it has pins of its own.
+    pub fn arrange(&mut self, f: impl FnOnce(&mut StartPins)) {
+        let mut pins = self.st.start_pins();
+        f(&mut pins);
+        self.set(|c| {
+            c.bar.start_pins = Some(pins);
+            c.bar.start_folders.clear();
+        });
+        self.dirty |= topic::SEARCH;
+        if self.st.start_folder.is_some() && self.st.start_folder().is_none() {
+            self.show_folder(None);
+        }
+    }
+    pub fn show_folder(&mut self, id: Option<u32>) {
+        if self.panel() != Some(&What::Start) {
+            return;
+        }
+        self.show_focus(None);
+        self.set_field(id.is_none().then_some(Field::Search));
+        self.st.start_folder = id;
+        self.shown.tip = None;
+        self.cancel(Tick::Tip);
+        self.dirty |= topic::VIEW;
+    }
+
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -652,7 +815,8 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::FolderName => self.set_field(None),
+            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -703,7 +867,7 @@ impl App {
                     });
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::ClockFormat | Field::Font | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -711,7 +875,19 @@ impl App {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
         match f {
+            Field::FolderName => {
+                // Without a name it keeps the one it had.
+                let t: String = t.chars().take(40).collect();
+                if let Some(id) = self.st.start_folder.filter(|_| !t.is_empty()) {
+                    self.arrange(|p| p.rename(id, &t));
+                }
+            }
             Field::Name => self.set(|c| c.general.name = t),
+            Field::ClockFormat => {
+                let format = smooth_core::bar_clock::pattern(&t);
+                self.st.drafts.insert(f, TextBox::new(format));
+                self.set(|c| c.general.clock_format = format.into());
+            }
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {
                 // A pasted address of the profile is fine too.

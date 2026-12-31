@@ -72,6 +72,11 @@ pub fn watch(pid: u32) {
     }
 }
 
+/// Has Windows a desktop that Explorer made?
+pub fn shell_is_there() -> bool {
+    winrust_common::settings::explorer_ready()
+}
+
 /// Each data folder has its own instance.
 fn name() -> HSTRING {
     let id = util::data_dir().to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));

@@ -235,13 +235,14 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
     if thumbs {
         // the list paints the pictures and labels; the drag box sits above them
         return match cd.nmcd.dwDrawStage {
-            CDDS_PREPAINT => CDRF_NOTIFYPOSTPAINT as isize,
+            CDDS_PREPAINT => type_badges::prepaint(),
+            CDDS_ITEMPREPAINT => CDRF_NOTIFYPOSTPAINT as isize,
+            CDDS_ITEMPOSTPAINT => type_badges::draw_item(cd),
             CDDS_POSTPAINT => {
                 let list = cd.nmcd.hdr.hwndFrom;
                 let mut cr: RECT = std::mem::zeroed();
                 GetClientRect(list, &mut cr);
                 draw_link_arrows(list, cd.nmcd.hdc, cr, false);
-                if !desk() && type_badges::on() { type_badges::draw_all(list, cd.nmcd.hdc, cr); }
                 checks::draw_all(list, cd.nmcd.hdc);
                 if let Some(mr) = marquee_rect_for(list) { draw_marquee(cd.nmcd.hdc, cr, mr); }
                 CDRF_DODEFAULT as isize

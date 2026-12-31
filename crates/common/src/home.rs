@@ -23,6 +23,8 @@ pub struct Look {
     /// Is there glass at all, and how dark is it?
     pub glass: bool,
     pub tint: f32,
+    /// Corners are square there.
+    pub square: bool,
 }
 static ASK: OnceLock<fn() -> Look> = OnceLock::new();
 static LOOK: std::sync::Mutex<Option<Look>> = std::sync::Mutex::new(None);

@@ -40,7 +40,7 @@ unsafe fn add(dirty: HRGN, r: R) {
 }
 
 /// A button of the header without its label: only the icon, the label is its tooltip.
-pub const ICON_BTN_W: f64 = 36.0;
+pub const ICON_BTN_W: f64 = 32.0;
 
 /// The header's buttons lose their labels from the left until together they fit in `room`, so that they never reach the search.
 fn fit_buttons(widths: &mut [i32], icon: i32, room: i32) {

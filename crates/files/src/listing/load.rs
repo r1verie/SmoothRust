@@ -124,6 +124,7 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
     if !same || smart_sizes { cancel_dir_sizes(); }
     let (list, main_list, glist, tab, edit, active, n) = ST.with_borrow_mut(|st| {
         if let Some(t) = st.tabs.get_mut(st.active) { t.set_dir(dir.clone()); }
+        crate::runtime_guard::shown(&dir);
         st.dir = dir.clone(); st.rows = rows; st.groups = groups; st.hidden = hidden; st.collapsed = collapsed;
         st.grouped_icons = grouped_icons;
         st.list = if grouped_icons { st.glist } else { st.main_list };
@@ -158,8 +159,7 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
         put(list, LVM_SETSELECTIONMARK, 0, -1);
         put(list, LVM_SETITEMCOUNT, n, 2); // LVSICF_NOSCROLL
     } else {
-        put(list, LVM_DELETEALLITEMS, 0, 0);
-        put(list, LVM_SETITEMCOUNT, n, 0);
+        super::all_new(list, n);
     }
     unsafe { InvalidateRect(list, ptr::null(), 0) }; // one full repaint: no row of the folder or tab we left stays on screen
     if let Some(child) = (!desk()).then(|| came_from(&from, &dir)).flatten() {

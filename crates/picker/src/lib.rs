@@ -271,10 +271,10 @@ mod tests {
 
     #[test]
     fn picker_shortcuts_follow_registry_and_protect_text_edits() {
-        use winrust_common::shortcuts::{defaults, Action, Shortcut, MOD_CONTROL, MOD_SHIFT};
+        use winrust_common::shortcuts::{defaults, Action, Shortcut, MOD_ALT, MOD_CONTROL, MOD_SHIFT};
         let t = defaults();
-        assert_eq!(picker_shortcut(&t, 0x08, 0, true), Some(PickerKey::Up));
-        assert_eq!(picker_shortcut(&t, 0x08, 0, false), None);
+        assert_eq!(picker_shortcut(&t, 0x26, MOD_ALT, true), Some(PickerKey::Up));
+        assert_eq!(picker_shortcut(&t, 0x26, MOD_ALT, false), None);
         assert_eq!(picker_shortcut(&t, 0x74, 0, false), Some(PickerKey::Refresh));
         assert_eq!(picker_shortcut(&t, 0x4C, MOD_CONTROL, false), Some(PickerKey::Address));
         assert_eq!(picker_shortcut(&t, 0x46, MOD_CONTROL, false), Some(PickerKey::Search));

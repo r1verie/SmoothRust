@@ -3,7 +3,23 @@
 use super::*;
 
 pub(crate) unsafe fn dispatch_loop_key(msg: &MSG, list: HWND) -> bool {
+    if desk() && look::open() && msg.message == WM_KEYDOWN && msg.wParam == 0x1b { look::close(); return true; }
     if desk() && desk::context_key(msg) { return true; }
+    if desk() && !list.is_null() && (msg.hwnd == list || msg.hwnd == GetAncestor(list, GA_ROOT)) {
+        use winrust_common::shortcuts::{Action, current_mods, get};
+        if matches!(msg.message, WM_KEYUP | WM_SYSKEYUP) && (msg.wParam == 0x20 /* VK_SPACE */ || get(Action::ExplorerQuickLook).matches(current_mods(), msg.wParam as u32)) {
+            look::key_up();
+            return true;
+        }
+        if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) && get(Action::ExplorerQuickLook).matches(current_mods(), msg.wParam as u32) {
+            if msg.lParam & (1 << 30) == 0 {
+                if let Some(path) = selected().2.first() {
+                    look::show(GetAncestor(list, GA_ROOT), path);
+                }
+            }
+            return true;
+        }
+    }
     // Shift+F10 arrives as WM_SYSKEYDOWN, which the list never reports as LVN_KEYDOWN: open the same menu as VK_APPS.
     // Only the list or the window itself: while an edit has focus its own menu must stay untouched (#670).
     if !desk() && (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && msg.wParam == 0x79 /* VK_F10 */
@@ -45,7 +61,7 @@ pub(crate) unsafe fn dispatch_loop_key(msg: &MSG, list: HWND) -> bool {
             2
         } else if get(Action::ExplorerProperties).matches(mods, vk) {
             3
-        } else if vk == 0x26 && mods == MOD_ALT && !get(Action::ExplorerParent).is_none() && alt_up_free {
+        } else if get(Action::ExplorerParent).matches(mods, vk) || vk == 0x26 && mods == MOD_ALT && !get(Action::ExplorerParent).is_none() && alt_up_free {
             4
         } else if vk == 0x44 && mods == MOD_ALT && alt_d_free {
             5
@@ -185,7 +201,8 @@ pub(super) unsafe fn on_timer(h: HWND, wp: WPARAM) -> Option<LRESULT> {
             }
             9 => { KillTimer(h, 9); desk::check_live(h, ST.with_borrow(|st| st.list)); return Some(0); }
             w if w == classic::TIMER => { if !classic::tick() { KillTimer(h, classic::TIMER); } return Some(0); }
-            7 => {
+            7 if !desk_look() => return Some(0),
+            7 | DESK_NOW => {
                 follow_wallpaper(h);
                 let list = ST.with_borrow(|st| st.list);
                 if set_desktop_spacing(list) { reload(h); }

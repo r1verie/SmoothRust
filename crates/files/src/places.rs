@@ -25,6 +25,24 @@ pub(super) fn reload_wall() {
     if old != 0 { unsafe { windows_sys::Win32::Graphics::Gdi::DeleteObject(old as _) }; }
 }
 
+/// What the desktop's timer (7) does, but now.
+pub(super) const DESK_NOW: usize = 70;
+
+/// Is it time to look at the wallpaper, the bin and the switches in Settings again? They change when somebody is at the
+/// computer; otherwise twice a minute is enough. A live wallpaper is looked after all the time.
+pub(super) fn desk_look() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    thread_local!(static LAST: std::cell::Cell<(u32, u8)> = const { std::cell::Cell::new((0, 0)) });
+    let mut now = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    let (last, left) = LAST.get();
+    if unsafe { GetLastInputInfo(&mut now) } == 0 || now.dwTime != last || left == 0 || desk::live_asked() {
+        LAST.set((now.dwTime, 15));
+        return true;
+    }
+    LAST.set((last, left - 1));
+    false
+}
+
 /// Repaints the desktop when the wallpaper was changed (#188). Without explorer a change is not always announced, so the
 /// desktop's 2 s timer asks too. The first call only remembers what is there. The picture is converted in the background:
 /// a slideshow changes it all day long, and a big one takes a second.
@@ -41,7 +59,7 @@ pub(super) fn follow_wallpaper(h: HWND) {
             winrust_common::wallpaper::bmp(true);
             CONVERTING.fetch_sub(1, Relaxed);
             READY.store(true, Relaxed);
-            unsafe { PostMessageW(hw as HWND, WM_TIMER, 7, 0) }; // the desktop's timer: back here at once
+            unsafe { PostMessageW(hw as HWND, WM_TIMER, DESK_NOW, 0) }; // the work of the desktop's timer: back here at once
         });
     }
     // The same picture laid out another way (fill, fit, stretch, tile, center, span) or with another desktop colour changes

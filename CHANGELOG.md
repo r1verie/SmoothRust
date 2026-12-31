@@ -1,5 +1,106 @@
 # Changes
 
+## 1.0.8
+
+- The bar can stand at the left or the right edge of the screen too (Settings, Bar, "Place on the screen"). Everything on it goes from top to bottom, login codes included, and panels come out of what you clicked (after Smooth 0.7).
+- Folders in Start as in Smooth 0.7: drop a pinned app on another one and they become a folder, which you can name, open and take apart again. Drag pins into the order you like, also out of a folder. Ctrl with an arrow moves one from the keyboard, and the menu of an app makes folders too. The folders you have stay (#28, #29).
+- One slider for the corners of islands, buttons, panels, menus and windows, from round to square (Settings, Appearance). They stay as they are until you move it.
+- "Install Smooth Desktop" (Settings, General) copies the program to your programs and adds it to Start and to Installed apps, from where it can be removed again. A copy that is installed already is replaced where it is. It has nothing to do with Permanent mode (after Smooth 0.7).
+- "Same height for all islands" (Settings, Bar) makes the pill as high as its neighbours. Off until you choose it; notifications still get the room they need (#49).
+- Every island can stand at the left or the right end of the screen, apart from those in the middle: choose it in Settings, Bar, or drag the island there. On an upright bar that is the top and the bottom.
+- Locking the islands no longer moves them: they stay exactly where they are, also after Windows starts again. Start and the other panels open out of the pill as ever, and "Floating panels" is a choice of its own.
+- A panel closes when you go on in another program right after a screenshot. It could stay open over everything.
+- The days in Screen time light up evenly on all sides.
+
+## 1.0.7
+
+- Fixed: taking a screenshot could end the whole program, and in Permanent mode bring Windows Explorer back. Should the bar ever crash there, it now simply starts again.
+- A click on a notification of Discord, and of many other programs made with Electron, leads to the chat it is about. Until now it only brought their window to the front (from Smooth 0.7.1).
+- Settings have a search. Type anywhere in them or press Ctrl+F; English names are found in every language.
+- Your own clock format knows the year (`yyyy`), understands `HH:mm` and `DD.MM.YYYY` as well, and shows what it will look like.
+- Lock the islands (Settings, Bar): the pill stays in the middle, an island that changes no longer pushes the others, and none can be dragged by accident (#45).
+- The battery on the bar can be a ring, or a filled one with round corners and a bolt cut into it (Settings, Bar; the usual icon at first). The brightness glides in the pill at once instead of after a moment, and can be switched off there (#45).
+- Start can show buttons for your folders at its foot. Off until you choose them (thanks to @thexjacob, #25).
+- Swipes and taps with three and four fingers on precision touchpads: windows, desktops, search and panels. On by themselves in Permanent mode, elsewhere under Settings, Shortcuts (thanks to @thexjacob, #44).
+- Letters fade softly into text fields, and the caret glides along.
+- A panel that opens out of an island no longer shows the outline of the island at its foot, also while it opens and closes.
+- Everything written on the bar has one size and stands exactly in the middle, and so do the icons, the weather and login codes.
+- The music can be left out of the pill (thanks to @lukasz26671, #42).
+- The look into a file with the space bar works as on a Mac: a tap leaves it open until the next, a long press shows it until you let go. Settings, General has only holding and only pressing as well.
+- Copying and pasting a file in the same folder makes a copy in protected folders such as `C:\` too.
+- The arrow stays an arrow over the buttons of the screenshot tool.
+- Start closes when a folder opens right after the Windows key alone, for those whose keyboard keeps the E of Win+E to itself (#26).
+- Libraries of Windows are only ever loaded from Windows. Files such as `version.dll` that tools for games leave next to a program no longer get into this one (#20).
+- "Start with Windows" can be switched off again after Permanent mode, or after the program once ran as administrator: Windows asks for permission instead of "Access denied" (#46).
+- The program no longer needs the Visual C++ runtime. There is one for Windows on ARM too.
+
+## 1.0.6
+
+- The clock can show seconds or your own date and time format (thanks to @AugustoOM, #40).
+- Connect and disconnect paired Bluetooth headphones and speakers from the Bluetooth panel (thanks to @vrobot-2, #22).
+- Start shows your Windows account picture. Song pills can keep one width. Clicking a new screenshot opens it in your picture viewer; the pencil still draws on it.
+- Panels have the same light rim as the islands, a little softer than before, with smooth edges in Permanent mode too.
+- Smooth Explorer: a click or double-click anywhere on a row counts, Backspace goes back and Alt+Up goes up, cut files turn pale in icon views, and empty card readers stay hidden.
+- In Permanent mode, zip archives and downloaded files shown by a browser open at once instead of after half a minute.
+- The Genie animation also plays when a window is minimised with its own button.
+- The bar returns to its place and size after sleep, and Win shortcuts such as Win+E are safer from opening Start by accident.
+- Faster sign-in: the program loads less than half as many Windows libraries before it starts, and the bar is drawn before anything that can wait.
+- The bar no longer flickers when an AI assistant or another program switches windows for a moment.
+- A folder you have no access to can be opened as administrator.
+- The desktop keeps its finished wallpaper, so it appears much sooner after sign-in.
+- Task Manager lists video cards at once, waits for a driver that is late after sign-in, and shows them while updates are paused.
+- Selecting an area for a screenshot is fully smooth: Windows moves the frame at the rate of the screen and nothing is redrawn under it.
+- Smooth Explorer stays smooth in folders with tens of thousands of files: scrolling the icon views and selecting everything no longer make it wait.
+- Typing in a Smooth Explorer folder jumps to the item whose name begins with those letters, as in Windows. Ctrl+F searches.
+- Start stays on the side of the pill it opens from, also when you change the order of the islands. Settings > Bar > Start moves it to the opposite side.
+- The pill no longer shrinks for a moment when a panel closes and Settings open.
+- A panel's glass can no longer show up beside the panel.
+- In Permanent mode the programs that start with Windows no longer start all at once: each waits until the processor has room, so the desktop can be used at once.
+- Panels open in one move: news that arrives meanwhile waits until they are open, and the glass keeps up with what is on it.
+- The "List" view of Smooth Explorer no longer stops for a fifth of a second with every turn of the wheel. Should Explorer ever crash, its window comes back in the same folder.
+- Cutting files and pasting them into the folder they are already in no longer opens a progress window and an error box.
+- Smooth Desktop has an icon of its own: two windows above a bar.
+- Pinning an app that was hidden from the bar brings its icon back, and hiding one says where to undo it.
+
+## 1.0.5
+
+- Smooth Quick Search and panel corners in Permanent mode and prevent black edge flashes during redraws.
+- Restore background blur for context menus over Start.
+- Delete a Start folder from its context menu or header while keeping its apps pinned in order.
+
+## 1.0.4
+
+- Organize pinned Start apps into folders from the right-click menu.
+- Drag Settings by its header. Choose Win+I or Win+Shift+I in Shortcuts to open Smooth settings. The shortcut is off by default.
+- Start now sits at the right end of the app island. Choose Left under Settings > Bar > Start to restore the previous layout.
+- Drag the volume slider directly in the pill without moving the island.
+- Improve Live Glass edges in Quick Search and other panels, and tighten folder hover feedback.
+- Reduce redundant screenshot redraws and file badge work in large folders.
+- Prevent unintended Start activation after Windows shortcuts.
+
+## 1.0.3
+
+- Prevent leftover selection lines when reversing a screenshot drag.
+- Double-clicking a selected folder in Smooth Explorer now opens it reliably.
+- Recognize more touchpad shortcuts for window switching and search. Settings now show how to map swipes and taps in Windows.
+
+## 1.0.2
+
+- Keep the default HTML preview background white when switching files with the arrow keys.
+- Adjusted the hover gap between Drag to capture and Full screen.
+
+## 1.0.1
+
+- Smoother live glass panels, improved fullscreen handling, configurable tray icons and bar spacing.
+- Drag files over an app to bring it forward, or over empty bar space to reveal that monitor's desktop.
+- Optional screenshot tool and scrollable HTML and PDF previews, with EXR and HDR image support.
+- Type to filter the current folder. Downloads now shows folders first by default.
+- Wallpaper changes refresh the bar and accent colours (thanks to @r1verie, #9).
+
+- Permanent mode: Windows starts Smooth Desktop instead of Explorer, with a desktop of its own and several ways back.
+- The look into a file with the space bar opens at once, also for large pictures, films and music. Nothing in it waits for the disk or the player any more.
+- The desktop that this program can show wakes the processor less often, and finds its wallpaper by itself.
+
 ## 1.0.0
 
 The first version of Smooth Desktop. It starts from Smooth 0.6.0 and the explorer and task manager of WinRust, and makes one program of them.
@@ -10,7 +111,7 @@ The first version of Smooth Desktop. It starts from Smooth 0.6.0 and the explore
 - A look into the selected file with the space bar: pictures, Photoshop files, music and videos.
 - A task manager with processes, performance, startup, services and rules. Ctrl+Shift+Esc opens it.
 - The menu of the desktop, and pasting there, work like in the explorer.
-- New versions install themselves while you are away, without a question. The switch is "Auto-update" under Settings → About.
+- New versions install themselves while you are away, without a question. The switch is "Auto-update" under Settings â†’ About.
 - Commands and tools of Windows in the search.
 
 ### Better
@@ -35,15 +136,15 @@ What follows was written for [Smooth](https://github.com/fursonek/smooth), by it
 ### New
 
 - Alt+Space opens a quick search in any program: one line in the upper part of the screen, with what it finds below. It can be switched
-  off under Settings → Shortcuts.
+  off under Settings â†’ Shortcuts.
 - Smooth speaks 16 languages: English, Czech, German, Spanish, French, Italian, Hungarian, Polish, Portuguese, Vietnamese, Turkish,
   Russian, Japanese, Korean, and Chinese in both ways of writing. It follows the language of Windows, or the one you choose under
-  Settings → General.
+  Settings â†’ General.
 - "Dentist tomorrow 3pm" works in all of them, and so does a timer. Smooth also understands the languages of the keyboards you have
   installed.
-- A button in the corner shows the desktop, and a second click brings your windows back. Turn on "Show desktop" under Settings → Bar →
+- A button in the corner shows the desktop, and a second click brings your windows back. Turn on "Show desktop" under Settings â†’ Bar â†’
   Islands. It can be dragged along the bar like the others.
-- Win and Alt+Tab can open Smooth in full-screen games too. They follow what you chose under Settings → Shortcuts.
+- Win and Alt+Tab can open Smooth in full-screen games too. They follow what you chose under Settings â†’ Shortcuts.
 - Win+N opens the notifications, Win+Ctrl+V the volume of each app, and Ctrl+Esc opens Start.
 - The clipboard list has a button that clears everything you did not keep, and buttons to copy, keep and delete on the chosen row.
 - A click on the cover or the title of a song opens its player.
@@ -101,14 +202,14 @@ More than fifty people made this version. For the languages, thank you @AlexBrin
 
 ### New
 
-- Icons of programs in the background can be pinned to the bar. Choose "Pin icons" in quick settings, or go to Settings → Bar → Tray
+- Icons of programs in the background can be pinned to the bar. Choose "Pin icons" in quick settings, or go to Settings â†’ Bar â†’ Tray
   icons.
-- With a bar on every screen, each can show only the apps that have a window there. It is "Open apps" under Settings → Bar.
-- Panels can float beside the bar, so nothing on it moves when they open. Turn on "Floating panels" under Settings → Bar.
+- With a bar on every screen, each can show only the apps that have a window there. It is "Open apps" under Settings â†’ Bar.
+- Panels can float beside the bar, so nothing on it moves when they open. Turn on "Floating panels" under Settings â†’ Bar.
 - The preview of a player has buttons for previous, pause and next, and they reach that player and no other.
 - The volume of each app is one click away: the arrow next to the volume in quick settings.
 - The size of the app icons on the bar can be chosen, from 16 to 32 pixels.
-- A middle click can close an app instead of opening a new window. There is a switch for it under Settings → Bar.
+- A middle click can close an app instead of opening a new window. There is a switch for it under Settings â†’ Bar.
 - The disk island can show how busy the disk is instead of the free space.
 - The accent can be the one of Windows. That also follows programs with moving wallpapers when they set it.
 - The brightness of a screen that shows HDR can be changed.
@@ -174,7 +275,7 @@ Most of this comes from people who found the cause or sent the fix. Thank you @s
   right where you were typing. What you need often can be kept for good.
 - A screenshot flies into the pill and waits there for a few seconds. Drag it into a chat or a folder, or point at it for a closer
   look and draw on it. It goes away by itself and stays in the list. If you would rather not see it, there is a switch under
-  *Settings → Notifications*.
+  *Settings â†’ Notifications*.
 - Everything in the list can be dragged out into any program.
 
 ### Better

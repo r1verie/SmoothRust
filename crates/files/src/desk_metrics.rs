@@ -8,7 +8,7 @@
 /// the cell only grows with the icon plus the label it has to fit, not linearly with the preset.
 pub(crate) fn desktop_metrics(scale: u32) -> (i32, i32, i32) {
     match scale {
-        75 => (32, 76, 78),   // Small
+        75 => (32, 76, 68),   // Small (fits 25x15 on 1920x1080 like Windows 11)
         85 => (40, 76, 88),   // Compact-Medium (kept for the old preset)
         125 => (64, 92, 114), // Large
         _ => (48, 78, 98),    // 100: Medium, the Windows 11 default
@@ -45,7 +45,7 @@ mod tests {
         // Medium, the Windows 11 default: 48 DIP icons in a 78x98 cell
         assert_eq!(desktop_metrics(100), (48, 78, 98));
         // Small, Compact-Medium, Large
-        assert_eq!(desktop_metrics(75), (32, 76, 78));
+        assert_eq!(desktop_metrics(75), (32, 76, 68));
         assert_eq!(desktop_metrics(85), (40, 76, 88));
         assert_eq!(desktop_metrics(125), (64, 92, 114));
         // an unknown value falls back to the default instead of a tiny icon

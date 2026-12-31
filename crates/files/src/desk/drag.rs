@@ -30,7 +30,7 @@ fn clear_preview(list: HWND) {
 /// snapshot, so whatever cells are shown are exactly the cells committed on release.
 pub fn drag_preview_begin(list: HWND) {
     if DRAG_FROM.get().is_none() { return; }
-    let px = ui::sc(desk_metrics::desktop_metrics(desktop_scale()).0).max(1);
+    let px = crate::desktop_icon_px();
     let grid = Grid::of(list);
     let n = put(list, LVM_GETITEMCOUNT, 0, 0).max(0) as usize;
     let (mut selected, mut rows) = (HashSet::new(), Vec::new());
@@ -83,14 +83,11 @@ pub(crate) fn drag_update_preview_at(at: (i32, i32)) {
     let ghost = PREVIEW.with_borrow(|p| {
         let p = p.as_ref()?;
         let (dx, dy) = (pt.x - from.0, pt.y - from.1);
-        let mut taken = p.taken.clone();
-        let cells: Vec<(i32, i32)> = p.items.iter().map(|item| item.cell).collect();
-        let targets = placed_targets(&p.grid, &cells, dx, dy, &mut taken);
         let mut icons = Vec::with_capacity(p.items.len());
-        for (item, cell) in p.items.iter().zip(targets) {
-            let target = p.grid.at(cell);
-            let x = item.icon.0 + (target.0 - item.cell.0);
-            let y = item.icon.1 + (target.1 - item.cell.1);
+        for item in &p.items {
+            // Follow the pointer smoothly pixel-for-pixel like Windows Explorer; snap to the grid on drop.
+            let x = item.icon.0 + dx;
+            let y = item.icon.1 + dy;
             if item.sys_idx >= 0 {
                 icons.push(desk_alpha::DragGhostIcon { sys_idx: item.sys_idx, link: item.link, x, y });
             }

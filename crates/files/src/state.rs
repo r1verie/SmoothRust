@@ -78,6 +78,7 @@ impl Tab {
 
     pub(crate) fn set_dir(&mut self, dir: PathBuf) {
         if self.dir != dir { self.scroll = None; self.selected = None; }
+        crate::runtime_guard::shown(&dir);
         self.dir = dir;
     }
 }

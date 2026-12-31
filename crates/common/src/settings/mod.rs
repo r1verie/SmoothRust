@@ -6,7 +6,7 @@ mod explorer;
 
 pub use explorer::{
     ensure_explorer_shell, explorer_comes, explorer_lent, explorer_ready, explorer_shell,
-    mark_autostart_done, wait_for_explorer,
+    mark_autostart_done, suppress_runtime_run, wait_for_explorer,
 };
 
 use crate::proc;
@@ -190,6 +190,11 @@ fn open_own_with(
 }
 
 fn open_with(uri: &str, own: bool) {
+    // Without Explorer for good: another part of Windows hosts Settings, and Explorer is not lent to it.
+    if crate::permanent::active() {
+        crate::launch::program(uri);
+        return;
+    }
     // with the desktop user's normal token: topbar runs elevated, and an elevated rust-settings would skip UAC on
     // security changes, leak elevation to its children, and break drag-and-drop via UIPI (#2822)
     if open_own_with(uri, own, own_exe, crate::launch::executable_args) {

@@ -274,16 +274,21 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32
 /// The blinking line in a text field.
 pub struct Caret {
     pub visual: SpriteVisual,
+    at: Cell<Option<(f32, f32)>>,
 }
 impl Caret {
     pub fn new(gfx: &Gfx, col: Color) -> Result<Caret> {
         let visual = gfx.compositor.CreateSpriteVisual()?;
         visual.SetBrush(&gfx.compositor.CreateColorBrushWithColor(ui_color(col))?)?;
-        Ok(Caret { visual })
+        Ok(Caret { visual, at: Cell::new(None) })
     }
-    /// Every move starts the blink over, so it is always visible while typing.
-    pub fn place(&self, r: Rect) -> Result<()> {
-        self.visual.SetOffset(v3(r.x.round(), r.y.round()))?;
+    /// Every move starts the blink over, so it is always visible while typing. Along a line it glides.
+    pub fn place(&self, r: Rect, on: Option<Spring>) -> Result<()> {
+        let was = self.at.replace(Some((r.x.round(), r.y.round())));
+        let on = on.filter(|_| was.is_some_and(|w| w.1 == r.y.round() && w.0 != r.x.round()));
+        if was != self.at.get() {
+            glide(&self.visual, r.x.round(), r.y.round(), on)?;
+        }
         self.visual.SetSize(v2(r.w.max(1.0).round(), r.h.round()))?;
         let c = self.visual.Compositor()?;
         let a = c.CreateScalarKeyFrameAnimation()?;
@@ -308,10 +313,14 @@ impl Lens {
         props.InsertScalar(h!("k"), 0.0)?;
         Ok(Lens { props })
     }
-    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
+    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times. `down`: `x` is counted downwards.
+    pub fn attach(&self, v: &Visual, reach: f32, max: f32, down: bool) -> Result<()> {
         let c = v.Compositor()?;
-        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
+        let near = if down {
+            "Max(0, 1 - Abs(this.Target.Offset.Y + this.Target.Size.Y / 2 - l.x) / r)"
+        } else {
+            "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)"
+        };
         let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
         e.SetScalarParameter(h!("r"), reach)?;

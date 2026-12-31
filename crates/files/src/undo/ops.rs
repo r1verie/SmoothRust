@@ -8,12 +8,12 @@ pub(crate) fn paste_plan(paths: &[PathBuf], dir: &Path, clash: bool) -> Vec<(Pat
     }
     let mut seen = std::collections::HashSet::with_capacity(paths.len());
     let mut plan = Vec::with_capacity(paths.len());
-    for p in paths {
+    for (p, twin) in paths.iter().zip(crate::jobs::twins(paths, dir)) {
         let Some(n) = p.file_name() else { continue };
         if !seen.insert(n.to_string_lossy().to_lowercase()) {
             return Vec::new();
         }
-        plan.push((p.clone(), dir.join(n)));
+        plan.push((p.clone(), twin.map_or_else(|| dir.join(n), |t| dir.join(t))));
     }
     plan
 }
@@ -151,3 +151,20 @@ mod tests {
     }
 }
 
+
+/// The same as a paste into the folder the file is in, where only the shell may write (`C:\`): it needs a name of its own.
+#[test]
+fn the_shell_copies_a_file_beside_itself() {
+    let d = std::env::temp_dir().join(format!("rx-twin-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("sub.d")).unwrap();
+    for f in ["a.txt", "a (2).txt", "b"] { std::fs::write(d.join(f), f).unwrap(); }
+    let from = ["a.txt", "a (2).txt", "b", "sub.d"].map(|f| d.join(f)).to_vec();
+    let plan = paste_plan(&from, &d, false);
+    assert_eq!(plan.iter().map(|p| p.1.file_name().unwrap().to_str().unwrap()).collect::<Vec<_>>(), ["a (3).txt", "a (2) (2).txt", "b (2)", "sub.d (2)"]);
+    unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
+    let done = sh::fileop(std::ptr::null_mut(), sh::Op::Copy, &from, &d);
+    assert!(matches!(done, sh::Outcome::Done));
+    assert_eq!(std::fs::read_to_string(d.join("a (3).txt")).unwrap(), "a.txt");
+    assert!(plan.iter().all(|(a, b)| a.exists() && b.exists()));
+    let _ = std::fs::remove_dir_all(&d);
+}

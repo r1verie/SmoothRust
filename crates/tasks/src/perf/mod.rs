@@ -32,6 +32,17 @@ pub struct Perf {
     net_tx: Option<Counter>,
     net_bw: Option<Counter>,
     cpu_perf: Option<Counter>,
+    /// Readings since the counters of the video card were asked for in vain.
+    without_gpu: u32,
+}
+
+const GPU_ENGINE: &str = r"\GPU Engine(*)\Utilization Percentage";
+const GPU_DEDICATED: &str = r"\GPU Adapter Memory(*)\Dedicated Usage";
+const GPU_SHARED: &str = r"\GPU Adapter Memory(*)\Shared Usage";
+
+fn add(query: PDH_HQUERY, path: &str) -> Option<Counter> {
+    let mut c: PDH_HCOUNTER = null_mut();
+    (unsafe { PdhAddEnglishCounterW(query, wide(path).as_ptr(), 0, &mut c) } == 0).then_some(Counter(c as usize))
 }
 
 #[derive(Clone, Default, Debug)]
@@ -100,10 +111,7 @@ impl Perf {
             if PdhOpenQueryW(std::ptr::null(), 0, &mut query) != 0 {
                 return None;
             }
-            let add = |path: &str| -> Option<Counter> {
-                let mut c: PDH_HCOUNTER = null_mut();
-                (PdhAddEnglishCounterW(query, wide(path).as_ptr(), 0, &mut c) == 0).then_some(Counter(c as usize))
-            };
+            let add = |path: &str| add(query, path);
             let p = Perf {
                 query: query as usize,
                 disk_read: add(r"\PhysicalDisk(_Total)\Disk Read Bytes/sec"),
@@ -118,9 +126,10 @@ impl Perf {
                 mem_sb_norm: add(r"\Memory\Standby Cache Normal Priority Bytes"),
                 mem_sb_core: add(r"\Memory\Standby Cache Core Bytes"),
                 mem_free: add(r"\Memory\Free & Zero Page List Bytes"),
-                gpu_eng: add(r"\GPU Engine(*)\Utilization Percentage"),
-                gpu_ded: add(r"\GPU Adapter Memory(*)\Dedicated Usage"),
-                gpu_shr: add(r"\GPU Adapter Memory(*)\Shared Usage"),
+                gpu_eng: add(GPU_ENGINE),
+                gpu_ded: add(GPU_DEDICATED),
+                gpu_shr: add(GPU_SHARED),
+                without_gpu: 0,
                 net_rx: add(r"\Network Interface(*)\Bytes Received/sec"),
                 net_tx: add(r"\Network Interface(*)\Bytes Sent/sec"),
                 net_bw: add(r"\Network Interface(*)\Current Bandwidth"),
@@ -174,7 +183,22 @@ impl Perf {
         }
     }
 
+    /// Right after signing in the video card may not have its counters yet: they are asked for again, a few times.
+    fn look_for_gpu(&mut self) {
+        if self.gpu_eng.is_some() || self.without_gpu > 60 {
+            return;
+        }
+        self.without_gpu += 1;
+        if self.without_gpu.is_multiple_of(5) {
+            let q = self.query as PDH_HQUERY;
+            self.gpu_eng = add(q, GPU_ENGINE);
+            self.gpu_ded = self.gpu_ded.take().or_else(|| add(q, GPU_DEDICATED));
+            self.gpu_shr = self.gpu_shr.take().or_else(|| add(q, GPU_SHARED));
+        }
+    }
+
     pub fn sample(&mut self) -> Sample {
+        self.look_for_gpu();
         unsafe { PdhCollectQueryData(self.query as PDH_HQUERY) };
         let mut s = Sample {
             disk_read: Self::value(&self.disk_read),

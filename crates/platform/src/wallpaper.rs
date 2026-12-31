@@ -52,7 +52,14 @@ pub fn current(x: i32, y: i32) -> Picture {
             Ok(Picture::Colour(c as u8, (c >> 8) as u8, (c >> 16) as u8))
         }
     };
-    read().unwrap_or(Picture::Colour(20, 22, 30))
+    read().unwrap_or_else(|_| {
+        // DesktopWallpaper COM can be unavailable before Explorer starts or under a replacement shell.
+        let path = crate::util::reg_text(windows::Win32::System::Registry::HKEY_CURRENT_USER, r"Control Panel\Desktop", "WallPaper")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_file())
+            .or_else(|| std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join(r"Microsoft\Windows\Themes\TranscodedWallpaper")).filter(|p| p.is_file()));
+        path.map_or(Picture::Colour(20, 22, 30), |p| Picture::File(p.to_string_lossy().into_owned()))
+    })
 }
 
 /// The desktop at `w`×`h`, cropped the way Windows fills the screen.
@@ -92,12 +99,14 @@ const NAMES: [&str; 7] = ["WallPaper", "WallpaperStyle", "TranscodedImageCache",
 /// Several values are written for one change. This long without another one, and it is over.
 const QUIET: Duration = Duration::from_millis(300);
 
-/// Tells of every other picture. Windows also sends a message, but not for each way of choosing one.
+/// Tells of every other picture. Windows sends a message as well, but with that alone a change can be missed.
 pub fn watch(post: Post<()>) {
-    util::thread("wallpaper changes", move || follow(KEPT, || {
-        post(());
-        true
-    }));
+    util::thread("wallpaper changes", move || {
+        follow(KEPT, || {
+            post(());
+            true
+        })
+    });
 }
 /// Until `changed` says that it is enough.
 fn follow(path: &str, mut changed: impl FnMut() -> bool) {

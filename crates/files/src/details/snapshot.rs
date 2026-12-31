@@ -73,12 +73,9 @@ impl SelectedRows {
 pub(super) fn snapshot() -> Info {
     let (list, dir, drive_view) = ST.with_borrow(|st| (st.list, st.dir.clone(), this_pc(&st.dir) && !ui::searching()));
     let mut sel = SelectedRows::default();
-    let mut i = -1isize;
-    loop {
-        i = put(list, LVM_GETNEXTITEM, i as usize, LVNI_SELECTED as isize);
-        if i < 0 { break; }
+    for i in crate::listing::picked_rows(list) {
         ST.with_borrow(|st| {
-            if let Some(row) = st.rows.get(i as usize) { sel.include(row, drive_view); }
+            if let Some(row) = st.rows.get(i) { sel.include(row, drive_view); }
         });
     }
     if drive_view {

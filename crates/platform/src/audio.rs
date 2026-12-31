@@ -66,7 +66,7 @@ unsafe trait IPolicyConfig: IUnknown {
 const POLICY: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
 
 #[implement(IAudioEndpointVolumeCallback, IMMNotificationClient, IAudioSessionNotification, IAudioSessionEvents)]
-struct Listener(Box<dyn Fn()>);
+pub(crate) struct Listener(pub(crate) Box<dyn Fn()>);
 impl IAudioEndpointVolumeCallback_Impl for Listener_Impl {
     fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
         self.0();
@@ -122,6 +122,18 @@ impl IAudioSessionEvents_Impl for Listener_Impl {
     }
     fn OnGroupingParamChanged(&self, _: *const GUID, _: *const GUID) -> Result<()> {
         Ok(())
+    }
+}
+
+/// Make this endpoint the one everything plays through.
+pub(crate) fn set_output(id: &str) {
+    unsafe {
+        if let Ok(p) = CoCreateInstance::<_, IPolicyConfig>(&POLICY, None, CLSCTX_ALL) {
+            let id = HSTRING::from(id);
+            for role in [eConsole, eMultimedia, eCommunications] {
+                let _ = p.SetDefaultEndpoint(PCWSTR(id.as_ptr()), role).ok();
+            }
+        }
     }
 }
 
@@ -304,14 +316,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 }
             }
             match &next {
-                Cmd::Device(id) => {
-                    if let Ok(p) = CoCreateInstance::<_, IPolicyConfig>(&POLICY, None, CLSCTX_ALL) {
-                        let id = HSTRING::from(id);
-                        for role in [eConsole, eMultimedia, eCommunications] {
-                            let _ = p.SetDefaultEndpoint(PCWSTR(id.as_ptr()), role).ok();
-                        }
-                    }
-                }
+                Cmd::Device(id) => set_output(id),
                 Cmd::Watch(w) => watch = *w,
                 _ => {}
             }

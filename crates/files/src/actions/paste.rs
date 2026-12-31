@@ -68,6 +68,24 @@ fn direct_copy(paths: &[PathBuf], dir: &Path, cut: bool) -> bool {
     !(cut && paths.iter().all(|p| jobs::same_volume(p, dir))) && jobs::can_fast_copy(paths, dir) && !jobs::clashes(paths, dir) && jobs::writable(dir)
 }
 
+/// What a move into `dir` really has to move. A file that is in that folder already stays where it is: Windows would open a
+/// progress window for it, and a box that says "The source and destination file names are the same" (#4).
+fn to_move(paths: Vec<PathBuf>, dir: &Path) -> Vec<PathBuf> {
+    if dir.starts_with(sh::PORTABLE) { return paths; }
+    let real = std::cell::OnceCell::new();
+    let mut seen: Option<(PathBuf, bool)> = None; // all of them are of one folder as a rule: it is looked up once
+    paths.into_iter().filter(|p| {
+        let Some(from) = p.parent() else { return true };
+        if let Some((f, here)) = &seen { if f == from { return !here; } }
+        // the same place under another name: other letters, a folder link, a drive made with `subst`
+        let same = from == dir || from.as_os_str().eq_ignore_ascii_case(dir) || !p.starts_with(sh::PORTABLE)
+            && !crate::finding::remote(from) && !crate::finding::remote(dir)
+            && real.get_or_init(|| fs::canonicalize(dir).ok()).as_ref().is_some_and(|d| fs::canonicalize(from).is_ok_and(|f| f == *d));
+        seen = Some((from.to_path_buf(), same));
+        !same
+    }).collect()
+}
+
 /// Starts a copy or move without blocking the UI thread: clean local copies/cross-volume moves use our parallel copier
 /// (`jobs::copy`); conflicts, same-volume moves, folder links, protected folders and portable devices run `IFileOperation`
 /// on a background STA worker thread (`shell_transfer`). Returns `true` if a transfer was started or queued.
@@ -80,6 +98,13 @@ pub(crate) fn start_transfer(
     after: AfterTransfer,
     async_drop: Option<u64>,
 ) -> bool {
+    let paths = if cut { to_move(paths, &dir) } else { paths };
+    if paths.is_empty() {
+        // nothing to do: the files are no longer cut, and nothing opens
+        sh::end_async_drop(async_drop, false);
+        if clipboard != 0 && clipboard == clipboard_sequence() { sh::clip_clear(); }
+        return false;
+    }
     let fast = direct_copy(&paths, &dir, cut);
     let seq = cut.then_some(clipboard);
     if fast && !jobs::busy() {
@@ -203,6 +228,20 @@ pub(crate) fn drain_queued(h: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_not_moved_to_where_it_is() {
+        let d = std::env::temp_dir().join(format!("rx-samemove-{}", std::process::id()));
+        let to = d.join("To");
+        fs::create_dir_all(&to).unwrap();
+        for f in [d.join("a.txt"), to.join("b.txt")] { fs::write(f, "x").unwrap(); }
+        let all = vec![d.join("a.txt"), to.join("b.txt"), to.join("gone.txt")];
+        assert_eq!(to_move(all.clone(), &to), [d.join("a.txt")]);
+        assert_eq!(to_move(all.clone(), &d), all[1..]);
+        assert_eq!(to_move(all.clone(), &d.join("tO")), [d.join("a.txt")], "letters");
+        assert_eq!(to_move(all.clone(), &to.join("..")), all[1..], "another way to write it");
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn a_folder_link_is_not_left_to_our_copier() {

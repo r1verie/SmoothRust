@@ -13,6 +13,7 @@ use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_PIN};
 use windows::Win32::System::WinRT::Composition::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Matrix3x2, Vector2};
@@ -43,6 +44,9 @@ fn d3d_device() -> Result<ID3D11Device> {
                 Err(e) => last = e,
             }
         }
+        // The system lets go of it with the last device, while threads of its own may still be running in it.
+        let mut kept = HMODULE::default();
+        let _ = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, w!("d3d10warp.dll"), &mut kept);
         dev.ok_or(last)
     }
 }

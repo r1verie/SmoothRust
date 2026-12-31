@@ -1,0 +1,26 @@
+name: arm64
+# The program for Windows on ARM, built and tried on such a computer. Its file goes into the release by hand.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo test --locked -p smooth-core -p smooth-motion -p smooth-shapes
+      - run: cargo build --release --locked -p smooth-shell
+      - run: |
+          target\release\smooth-desktop.exe --version
+          copy target\release\smooth-desktop.exe smooth-desktop-arm64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smooth-desktop-arm64
+          path: smooth-desktop-arm64.exe
+          if-no-files-found: error

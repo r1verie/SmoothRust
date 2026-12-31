@@ -50,7 +50,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
             ui.text(tr("Place on the screen"), a.cut_top(26.0), 12.5, 600, c.dim);
             let e = st.cfg.bar.edge;
             let set = |e: Edge| Act::Set(Rc::new(move |c| c.bar.edge = e));
-            ui.segments(a.cut_top(42.0), &[(tr("Bottom").into(), e == Edge::Bottom, set(Edge::Bottom)), (tr("Top").into(), e == Edge::Top, set(Edge::Top))]);
+            ui.segments(a.cut_top(42.0), &[(tr("Bottom"), Edge::Bottom), (tr("Top"), Edge::Top), (tr("Left"), Edge::Left), (tr("Right"), Edge::Right)].map(|(t, k)| (t.into(), e == k, set(k))));
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(0)));
             ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(2)));
         }
@@ -85,8 +85,19 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {
     ui.text(sub, a.cut_top(24.0), 13.5, 400, ui.c.dim);
     a.cut_top(18.0);
 }
-/// The mark of the app: four drops around a point.
+/// The mark of the app, as in its icon: two windows above a bar.
 pub fn mark(ui: &Ui, r: Rect) {
+    let (c, s) = (ui.c, r.w);
+    for (x, y, w, h, round, col) in [
+        (0.0, 0.0, 0.58, 0.60, 0.17, c.accent),
+        (0.67, 0.0, 0.33, 0.60, 0.155, c.accent.mix(c.text, 0.55)),
+        (0.0, 0.70, 1.0, 0.30, 0.15, c.accent.mix(c.text, 0.25)),
+    ] {
+        ui.p.fill(rect(r.x + x * s, r.y + y * s, w * s, h * s), round * s, col);
+    }
+}
+/// The mark on the bar, the same as that of Start: four drops around a point.
+pub fn drops(ui: &Ui, r: Rect) {
     let c = ui.c;
     let (s, gap) = (r.w * 0.46, r.w * 0.08);
     for (i, col) in [c.accent, c.accent.mix(c.text, 0.55), c.accent.mix(c.text, 0.55), c.accent].into_iter().enumerate() {

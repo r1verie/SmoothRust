@@ -224,6 +224,18 @@ pub(crate) fn is_itself(p: &Path, dst: &Path) -> bool {
     fs::canonicalize(p).ok().zip(fs::canonicalize(dst).ok()).is_some_and(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
 }
 
+/// The new name for each of `from` that is copied into the folder it sits in: "a.txt" gets "a (2).txt", as our own copier
+/// does it. The shell has to be told: on its own it refuses with "The source and destination file names are the same".
+pub fn twins(from: &[PathBuf], to: &Path) -> Vec<Option<String>> {
+    let mut made = std::collections::HashSet::new();
+    from.iter().map(|p| {
+        let name = p.file_name()?;
+        let meta = fs::symlink_metadata(to.join(name)).ok().filter(|_| is_itself(p, &to.join(name)))?;
+        let new = free_name_beside(to, &name.to_string_lossy(), meta.is_dir(), &mut made);
+        Some(new.file_name()?.to_string_lossy().into_owned())
+    }).collect()
+}
+
 /// Some source's name is already taken in `to` by another item, or two sources share a name (case aside).
 /// Copying a file into the folder it sits in is no clash: our copier gives the new file " (2)" (Explorer's " - Copy"),
 /// while the shell refuses with "source and destination names are the same". A file from elsewhere with a taken name,

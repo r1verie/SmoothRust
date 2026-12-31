@@ -200,7 +200,7 @@ pub fn clip_text(h: *mut c_void, text: &str) -> Result<()> {
 
 /// The text on the clipboard. Waits for a program that holds the clipboard or is slow to give the text: for worker threads.
 pub fn clip_text_get() -> Option<String> {
-    use windows::Win32::System::{DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard}, Memory::GlobalSize};
+    use windows::Win32::System::{DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard}, Diagnostics::Debug::ReadProcessMemory, Memory::GlobalSize, Threading::GetCurrentProcess};
     unsafe {
         IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).ok()?;
         let mut tries = 0;
@@ -213,10 +213,12 @@ pub fn clip_text_get() -> Option<String> {
             let hg = HGLOBAL(data.0);
             let p = GlobalLock(hg) as *const u16;
             if p.is_null() { return None; }
-            let units = std::slice::from_raw_parts(p, GlobalSize(hg) / 2);
-            let text = units.split(|&c| c == 0).next().map(String::from_utf16_lossy);
+            // Whoever filled it may take it back while it is read: then there is no text, and no crash.
+            let mut units = vec![0u16; GlobalSize(hg) / 2];
+            let whole = units.is_empty() || ReadProcessMemory(GetCurrentProcess(), p as _, units.as_mut_ptr() as _, units.len() * 2, None).is_ok();
             let _ = GlobalUnlock(hg);
-            text
+            if !whole { return None; }
+            units.split(|&c| c == 0).next().map(String::from_utf16_lossy)
         });
         let _ = CloseClipboard();
         text

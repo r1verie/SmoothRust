@@ -112,12 +112,77 @@ unsafe fn paint_monitor(ddc: HDC, sdc: HDC, m: RECT, bw: i32, bh: i32, fit: Fit)
     }
 }
 
+/// What the finished picture was made of. Only one that would come out the same is taken from the disk.
+fn made_of(vx: i32, vy: i32, cw: i32, ch: i32, fit: Fit) -> String {
+    let at: Vec<_> = monitors(vx, vy).iter().map(|r| (r.left, r.top, r.right, r.bottom)).collect();
+    let copy = winrust_common::wallpaper::copy_path().and_then(|p| std::fs::metadata(p).ok()).map(|m| (m.len(), m.modified().ok()));
+    format!("1 {vx} {vy} {cw} {ch} {fit:?} {:x} {at:?} {copy:?} {:?}", bg_color(), winrust_common::wallpaper::stamps())
+}
+fn finished() -> Option<std::path::PathBuf> {
+    if cfg!(test) { return None; }
+    winrust_common::wallpaper::copy_path().map(|p| p.with_file_name("desktop.px"))
+}
+
+/// The picture as it was painted the last time: the file it comes from is often many times larger, and right after
+/// signing in reading and scaling that is most of what the desktop waits for. The file is what it was made of (its
+/// length first), then the pixels.
+fn read_finished(file: &std::path::Path, of: &str, cw: i32, ch: i32) -> Option<isize> {
+    use std::io::Read;
+    let bytes = usize::try_from(cw).ok()?.checked_mul(usize::try_from(ch).ok()?)?.checked_mul(4).filter(|n| *n > 0)?;
+    let mut f = std::fs::File::open(file).ok()?;
+    if f.metadata().ok()?.len() != (4 + of.len() + bytes) as u64 { return None; }
+    let mut head = vec![0; 4 + of.len()];
+    f.read_exact(&mut head).ok()?;
+    if head[..4] != (of.len() as u32).to_le_bytes() || head[4..] != *of.as_bytes() { return None; }
+    unsafe {
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let dst = CreateDIBSection(std::ptr::null_mut(), &dib(cw, ch), DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if dst.is_null() { return None; }
+        if bits.is_null() || f.read_exact(std::slice::from_raw_parts_mut(bits as *mut u8, bytes)).is_err() {
+            DeleteObject(dst);
+            return None;
+        }
+        Some(dst as isize)
+    }
+}
+/// On a thread of its own: the desktop does not wait for the disk.
+fn keep_finished(file: std::path::PathBuf, of: String, px: Vec<u8>) {
+    use std::io::Write;
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    std::thread::spawn(move || {
+        let _one = ONE.lock();
+        let new = file.with_extension("new");
+        let written = std::fs::File::create(&new).and_then(|mut f| {
+            f.write_all(&(of.len() as u32).to_le_bytes())?;
+            f.write_all(of.as_bytes())?;
+            f.write_all(&px)
+        });
+        if written.is_err() || std::fs::rename(&new, &file).is_err() { let _ = std::fs::remove_file(&new); }
+    });
+}
+fn dib(cw: i32, ch: i32) -> BITMAPINFO {
+    let mut bi: BITMAPINFO = unsafe { std::mem::zeroed() };
+    bi.bmiHeader = BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: cw,
+        biHeight: -ch,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB,
+        ..unsafe { std::mem::zeroed() }
+    };
+    bi
+}
+
 /// The BMP for the whole virtual screen (vx, vy, cw x ch), painted according to `fit` (Fill, Fit, Stretch, Tile, Center,
 /// or Span) over the desktop background colour. A monitor with a picture of its own shows that one on its own area.
 /// 0 = no wallpaper file.
 pub fn load(vx: i32, vy: i32, cw: i32, ch: i32, fit: Fit) -> isize {
-    let Ok(base) = std::env::var("LOCALAPPDATA") else { return 0 };
-    let path: Vec<u16> = format!(r"{base}\rs-shell\wallpaper.bmp").encode_utf16().chain([0]).collect();
+    let of = made_of(vx, vy, cw, ch, fit);
+    let file = finished();
+    if let Some(done) = file.as_deref().and_then(|f| read_finished(f, &of, cw, ch)) { return done; }
+    let path = winrust_common::wallpaper::copy_path().unwrap_or_default();
+    let path: Vec<u16> = path.to_string_lossy().encode_utf16().chain([0]).collect();
     let mut screens = own_pictures(vx, vy);
     if screens.is_empty() && !spans_desktop(fit) {
         screens = monitors(vx, vy).into_iter().map(|m| (m, 0)).collect();
@@ -127,16 +192,7 @@ pub fn load(vx: i32, vy: i32, cw: i32, ch: i32, fit: Fit) -> isize {
         if src.is_null() && screens.iter().all(|m| m.1 == 0) { return 0; }
         let screen = GetDC(std::ptr::null_mut());
         let (sdc, ddc) = (CreateCompatibleDC(screen), CreateCompatibleDC(screen));
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: cw,
-            biHeight: -ch,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            ..std::mem::zeroed()
-        };
+        let bi = dib(cw, ch);
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
         let dst = if sdc.is_null() || ddc.is_null() {
             std::ptr::null_mut()
@@ -183,7 +239,8 @@ pub fn load(vx: i32, vy: i32, cw: i32, ch: i32, fit: Fit) -> isize {
         if !bits.is_null() && cw > 0 && ch > 0 {
             if let Some(len) = (cw as usize).checked_mul(ch as usize) {
                 let px = std::slice::from_raw_parts_mut(bits as *mut u32, len);
-                for p in px { *p |= 0xFF00_0000; }
+                for p in px.iter_mut() { *p |= 0xFF00_0000; }
+                if let Some(f) = file { keep_finished(f, of, std::slice::from_raw_parts(bits as *const u8, len * 4).to_vec()); }
             }
         }
         DeleteDC(sdc); DeleteDC(ddc); ReleaseDC(std::ptr::null_mut(), screen);
@@ -340,5 +397,27 @@ mod tests {
         assert_eq!(tile_start(-150, 100), -50); // tiles at -50, 50, 150: one starts at the primary's corner
         assert_eq!(tile_start(-30, 100), -70);
         assert_eq!(tile_start(-30, 0), 0); // no division by zero
+    }
+
+    #[test]
+    fn the_finished_picture_comes_back_only_for_what_it_was_made_of() {
+        use windows_sys::Win32::Graphics::Gdi::{DIBSECTION, DeleteObject, GetObjectW};
+        let file = std::env::temp_dir().join(format!("smooth-px-{}", std::process::id()));
+        let px: Vec<u8> = (0..4 * 3 * 2).collect();
+        super::keep_finished(file.clone(), "same".into(), px.clone());
+        for _ in 0..200 {
+            if file.exists() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let h = super::read_finished(&file, "same", 3, 2).expect("it is there");
+        let mut ds: DIBSECTION = unsafe { std::mem::zeroed() };
+        unsafe {
+            GetObjectW(h as _, size_of::<DIBSECTION>() as i32, &mut ds as *mut _ as _);
+            assert_eq!(std::slice::from_raw_parts(ds.dsBm.bmBits as *const u8, px.len()), &px[..]);
+            DeleteObject(h as _);
+        }
+        assert!(super::read_finished(&file, "diff", 3, 2).is_none(), "another picture");
+        assert!(super::read_finished(&file, "same", 2, 2).is_none(), "another size");
+        std::fs::remove_file(&file).unwrap();
     }
 }

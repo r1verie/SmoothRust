@@ -168,10 +168,17 @@ pub(super) fn wait(n: u32, mut done: impl FnMut() -> bool) {
 /// runs the Run keys and the Startup folder again otherwise (a second Chrome window each time Settings opened). The keys
 /// are volatile: they go with the session.
 pub fn mark_autostart_done() {
+    suppress(&["RunStuffHasBeenRun", "StartupHasBeenRun"]);
+}
+/// The part of Windows that hosts the apps of the Store without Explorer looks for the first of them only.
+pub fn suppress_runtime_run() {
+    suppress(&["RunStuffHasBeenRun"]);
+}
+fn suppress(names: &[&str]) {
     use windows_sys::Win32::System::{Registry::*, RemoteDesktop::ProcessIdToSessionId};
     let mut sid = 0u32;
     unsafe { ProcessIdToSessionId(std::process::id(), &mut sid) };
-    for name in ["RunStuffHasBeenRun", "StartupHasBeenRun"] {
+    for name in names {
         let key = w(&format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\{sid}\{name}"));
         let mut h: HKEY = std::ptr::null_mut();
         if unsafe { RegCreateKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, std::ptr::null(), REG_OPTION_VOLATILE, KEY_WRITE, std::ptr::null(), &mut h, std::ptr::null_mut()) } == 0 {

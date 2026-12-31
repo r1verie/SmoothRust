@@ -9,6 +9,7 @@ pub(super) use background::*;
 mod app_menu;
 mod menu;
 pub(crate) mod shadow;
+pub(crate) use menu::{CLASSIC, classic_items, plain};
 pub(super) use menu::bg_menu;
 
 thread_local! {
@@ -176,6 +177,62 @@ pub(super) fn desktop_row_spacing(height: i32, desired: i32) -> i32 {
     desktop_col_spacing(height, desired)
 }
 
+pub(crate) fn native_preset(px: i32, small: i32) -> u32 {
+    if px <= small { 75 } else if px > small * 7 / 4 { 125 } else { 100 }
+}
+
+
+#[test]
+fn native_zoom_round_trip() {
+    let small = native_preset(19, 32);
+    assert_eq!(small, 75);
+    assert_eq!(desktop_size_step(desktop_size_step(small, true), false), small);
+    assert_eq!(native_preset(48, 32), 100);
+    assert_eq!(native_preset(64, 32), 125);
+}
+pub(crate) fn windows_grid() -> Option<(i32, i32, i32)> {
+    static GRID: std::sync::OnceLock<Option<(i32, i32, i32)>> = std::sync::OnceLock::new();
+    let grid = *GRID.get_or_init(|| {
+        let Ok(raw) = fs::read_to_string(desk::pos_file().with_file_name("windows-grid.txt")) else {
+            // Existing Permanent installations may have no snapshot yet: match Windows' IconSize or IconLayouts grid dims.
+            use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+            let mut size = 0i32;
+            let mut bytes = size_of::<i32>() as u32;
+            unsafe {
+                let status = RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    w(r"Software\Microsoft\Windows\Shell\Bags\1\Desktop").as_ptr(),
+                    w("IconSize").as_ptr(),
+                    RRF_RT_REG_DWORD,
+                    ptr::null_mut(),
+                    (&mut size as *mut i32).cast(),
+                    &mut bytes,
+                );
+                let native_size = (status == 0 && (8..=512).contains(&size)).then_some(size);
+                if let Some((cols, rows)) = desk::windows_primary_grid() {
+                    let (left, right) = desk_sides();
+                    let w = (GetSystemMetrics(SM_CXSCREEN) - left - right).max(32);
+                    let h = (GetSystemMetrics(SM_CYSCREEN) - desk_top() - desk_bottom()).max(32);
+                    let (cx, cy) = ((w / cols).max(32), (h / rows).max(32));
+                    let icon = if cy <= 74 { ui::sc(32) } else if cy >= 108 { ui::sc(64) } else { ui::sc(48) };
+                    let size = native_size.unwrap_or(icon.max(16));
+                    return Some((size, cx.max(size), cy.max(size)));
+                }
+                return native_size.map(|size| (size, GetSystemMetrics(SM_CXICONSPACING).max(size), GetSystemMetrics(SM_CYICONSPACING).max(size)));
+            }
+        };
+        // Imported dimensions are already in pixels at the desktop's DPI.
+        let mut v = raw.split_whitespace().map(str::parse::<i32>);
+        let (size, x, y) = (v.next()?.ok()?, v.next()?.ok()?, v.next()?.ok()?);
+        ((8..=512).contains(&size) && (size..=2048).contains(&x) && (size..=2048).contains(&y)).then_some((size, x, y))
+    });
+    grid.filter(|&(px, _, _)| desktop_scale() == native_preset(px, ui::sc(32)))
+}
+
+pub(super) fn desktop_icon_px() -> i32 {
+    windows_grid().map_or_else(|| ui::sc(desk_metrics::desktop_metrics(desktop_scale()).0).max(1), |g| g.0)
+}
+
 pub(super) fn set_desktop_spacing(list: HWND) -> bool {
     if list.is_null() { return false; }
     let (_, desired_cx, desired_cy) = desk_metrics::desktop_metrics(desktop_scale());
@@ -184,7 +241,18 @@ pub(super) fn set_desktop_spacing(list: HWND) -> bool {
     let width = (unsafe { GetSystemMetrics(SM_CXSCREEN) }) - left - right;
     let height = (unsafe { GetSystemMetrics(SM_CYSCREEN) }) - desk_top() - desk_bottom();
     let cx = desktop_col_spacing(width, ui::sc(desired_cx));
-    let cy = desktop_row_spacing(height, ui::sc(desired_cy + desk_metrics::label_cell_extra(desktop_label_size())));
+    let mut cy = desktop_row_spacing(height, ui::sc(desired_cy + desk_metrics::label_cell_extra(desktop_label_size())));
+    // Small icons can use a taller Explorer grid. Preserve the selected 32 DIP
+    // icon even when the registry also contains a custom Ctrl+wheel size.
+    if desktop_scale() == 75 && desktop_label_size() == 100 {
+        if let Some((cols, rows)) = desk::windows_primary_grid() {
+            let pitch = height / rows;
+            if width / cx == cols && (ui::sc(62)..=ui::sc(80)).contains(&pitch) {
+                cy = pitch;
+            }
+        }
+    }
+    let (cx, cy) = windows_grid().map_or((cx, cy), |(_, x, y)| (x, y + ui::sc(desk_metrics::label_cell_extra(desktop_label_size()))));
     let want = ((cy as isize & 0xFFFF) << 16) | (cx as isize & 0xFFFF);
     if put(list, LVM_GETITEMSPACING, 0, 0) == want { return false; }
     put(list, LVM_SETICONSPACING, 0, want);
@@ -196,7 +264,7 @@ pub(super) fn set_desktop_spacing(list: HWND) -> bool {
 pub(super) unsafe fn desktop_icon(system_index: i32) -> i32 {
     if system_index < 0 { return I_IMAGENONE; }
     if let Some(index) = DESK_ICON_MAP.with_borrow(|map| map.get(&system_index).copied()) { return index; }
-    let px = ui::sc(desk_metrics::desktop_metrics(desktop_scale()).0).max(1);
+    let px = crate::desktop_icon_px();
     let mut icon = desk_icons::build_hd_hicon(system_index, px);
     if icon.is_null() {
         let mut fi: SHFILEINFOW = std::mem::zeroed();
@@ -215,7 +283,7 @@ pub(super) unsafe fn desktop_icon(system_index: i32) -> i32 {
 /// Change desktop icons, labels, and grid spacing together. The regular file manager keeps its own scale.
 #[allow(unsafe_op_in_unsafe_fn)]
 pub(super) unsafe fn apply_icon_size(list: HWND) {
-    let px = ui::sc(desk_metrics::desktop_metrics(desktop_scale()).0).max(1);
+    let px = crate::desktop_icon_px();
     desk_icons::clear_cache(px);
     crate::desk_thumbs::reset(); // pictures were made for the old icon size
     desk_alpha::clear_label_cache();

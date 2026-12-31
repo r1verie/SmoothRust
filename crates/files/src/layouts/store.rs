@@ -175,7 +175,7 @@ impl Store {
     pub(super) fn slot(&self, i: usize) -> PathBuf { self.root.join(format!("auto-{i:02}.layout")) }
     pub(super) fn undo(&self) -> PathBuf { self.root.join("undo.layout") }
     /// Last good desktop layout next to the live file: an update or a crash must not lose the user's arrangement.
-    pub(super) fn backup(&self) -> PathBuf { self.live.with_file_name("desktop-icons.backup.txt") }
+    pub(super) fn backup(&self) -> PathBuf { self.live.with_extension("backup.txt") }
     /// Puts it back when the live file is missing or damaged; "arrange" removes both, so it stays undone.
     pub(super) fn restore_backup(&self) -> io::Result<bool> {
         if self.current()?.is_some() { return Ok(false); }

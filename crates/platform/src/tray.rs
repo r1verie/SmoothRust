@@ -13,6 +13,7 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -337,6 +338,9 @@ fn explorer() -> Option<HWND> {
 }
 /// Some programs send dozens of messages a second. As long as the window is there it is the same one.
 fn known_explorer() -> Option<HWND> {
+    if crate::shell::active() {
+        return None;
+    }
     let h = hwnd(BAR.load(Relaxed));
     let there = !h.is_invalid() && unsafe { IsWindow(Some(h)) }.as_bool() && crate::wins::pid(h) != std::process::id();
     if there { Some(h) } else { explorer() }
@@ -606,6 +610,25 @@ static FOUND: Mutex<Vec<Icon>> = Mutex::new(vec![]);
 static TURN: AtomicU32 = AtomicU32::new(0);
 static EXPLORER: AtomicIsize = AtomicIsize::new(0);
 
+unsafe extern "system" fn idle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
+/// Without Explorer there is nobody to look out for, and Windows says which windows go: no timer.
+unsafe extern "system" fn gone(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+    if obj != OBJID_WINDOW.0 || child != 0 {
+        return;
+    }
+    let dead = HOST.with_borrow_mut(|host| {
+        let host = host.as_mut()?;
+        let n = host.icons.len();
+        host.icons.retain(|i| i.hwnd != id(h));
+        (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
+    });
+    if let Some((p, i)) = dead {
+        p(Event::Icons(i));
+    }
+}
+
 const RAISE: usize = 1;
 const FILL: usize = 2;
 
@@ -754,10 +777,24 @@ pub fn start(post: Post<Event>) {
         HOST.set(Some(Host { icons: vec![], known, news: false, post, restart: Restart::default() }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
-        let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
+        let part = |name: PCWSTR| {
+            let wc = WNDCLASSW { lpfnWndProc: Some(idle), hInstance: hi.into(), lpszClassName: name, ..Default::default() };
+            RegisterClassW(&wc);
+            CreateWindowExW(Default::default(), name, None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None)
+        };
+        let _ = part(w!("TrayNotifyWnd"));
+        let alone = crate::shell::active();
+        if alone {
+            // And for the list of tasks, which there is no Explorer to lend (`lend_tasks`).
+            if let Ok(tasks) = part(w!("MSTaskSwWClass")) {
+                let _ = SetPropW(h, w!("TaskbandHWND"), Some(HANDLE(tasks.0)));
+            }
+            let e = EVENT_OBJECT_DESTROY;
+            SetWinEventHook(e, e, None, Some(gone), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        }
         // Programs running as administrator are allowed to talk to us, and so are the ones below.
         let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
-        let bar = lend_tasks(h);
+        let bar = if alone { 0 } else { lend_tasks(h) };
         HOST.with_borrow_mut(|host| {
             if let Some(host) = host {
                 host.restart.bar = bar;
@@ -769,7 +806,9 @@ pub fn start(post: Post<Event>) {
             let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
         TURN.store(0, Relaxed);
-        SetTimer(Some(h), RAISE, 2000, None);
+        if !alone {
+            SetTimer(Some(h), RAISE, 2000, None);
+        }
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {

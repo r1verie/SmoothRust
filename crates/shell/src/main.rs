@@ -1,22 +1,27 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
+mod autostart;
 mod clips;
 mod drop;
 mod guard;
 mod hotkeys;
 mod icons;
 mod input;
+mod libraries;
 mod install;
 mod instead;
+mod intercept;
 mod jobs;
 mod layout;
 mod overlay;
 mod parts;
+mod permanent;
 mod pick;
 mod record;
 mod render;
 mod search;
+mod snip;
 mod state;
 mod surface;
 mod take;
@@ -26,8 +31,9 @@ mod uia;
 mod update;
 mod views;
 mod win;
+mod wrapper;
 
-use smooth_platform::{taskbar, util};
+use smooth_platform::{shell, taskbar, util};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -55,9 +61,24 @@ fn main() {
         return;
     }
     winrust_common::content::keep_in(util::data_dir());
+    libraries::only_ours();
+    winrust_common::stages::done("loaded");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
-    let first = arg(0);
+    // Windows starts its shell by the name of the file alone.
+    let first = if args.is_empty() && wrapper::is_me() { permanent::SHELL } else { arg(0) };
+    match first {
+        "--capture-desktop-layout" => {
+            winrust_common::home::set(util::data_dir().join("apps"));
+            std::process::exit(if rust_explorer::capture_windows_layout() { 0 } else { 1 });
+        }
+        permanent::INTERCEPT => return intercept::asked(),
+        permanent::SHELL => return wrapper::be(),
+        autostart::FLAG => return autostart::run(),
+        permanent::ON => std::process::exit(permanent::turn_on(arg(1)) as i32),
+        permanent::OFF => std::process::exit(permanent::turn_off() as i32),
+        _ => {}
+    }
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
@@ -125,10 +146,11 @@ fn run(trial: bool) {
             _ => std::thread::sleep(Duration::from_millis(50)),
         }
     }
+    winrust_common::stages::done("alone");
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
-    if !trial {
+    if !trial && !shell::active() {
         install::renamed();
         guard::start();
         if smooth_core::config::Config::load(&util::data_dir().join("config.toml")).general.replace_taskbar {

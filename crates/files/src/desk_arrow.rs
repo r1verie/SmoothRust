@@ -16,8 +16,9 @@ thread_local! {
 
 /// True for the file types Windows draws the shortcut arrow on.
 pub(crate) fn is_shortcut_name(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    lower.ends_with(".lnk") || lower.ends_with(".url")
+    // asked for every row in view with every frame
+    let n = name.as_bytes();
+    n.len() >= 4 && [b".lnk", b".url"].iter().any(|e| n[n.len() - 4..].eq_ignore_ascii_case(*e))
 }
 
 /// Loads the arrow from imageres.dll (RT_GROUP_ICON 163, its largest RT_ICON = 256 px) and scales it to `px`.

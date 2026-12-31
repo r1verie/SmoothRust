@@ -128,7 +128,9 @@ pub(crate) unsafe fn draw_group_heading(dc: HDC, area: RECT, title: &str, folded
 pub(crate) unsafe fn grouped_icons_draw(lp: LPARAM) -> LRESULT {
     let cd = &*(lp as *const NMLVCUSTOMDRAW);
     match cd.nmcd.dwDrawStage {
-        CDDS_PREPAINT => CDRF_NOTIFYPOSTPAINT as isize,
+        CDDS_PREPAINT => type_badges::prepaint(),
+        CDDS_ITEMPREPAINT => CDRF_NOTIFYPOSTPAINT as isize,
+        CDDS_ITEMPOSTPAINT => type_badges::draw_item(cd),
         CDDS_POSTPAINT => {
             let (list, dc) = (cd.nmcd.hdr.hwndFrom, cd.nmcd.hdc);
             let hot = HDRHOT.get();
@@ -139,7 +141,6 @@ pub(crate) unsafe fn grouped_icons_draw(lp: LPARAM) -> LRESULT {
             let mut cr: RECT = std::mem::zeroed();
             GetClientRect(list, &mut cr);
             draw_link_arrows(list, dc, cr, false);
-            if !desk() && type_badges::on() { type_badges::draw_all(list, dc, cr); }
             checks::draw_all(list, dc);
             CDRF_DODEFAULT as isize
         }

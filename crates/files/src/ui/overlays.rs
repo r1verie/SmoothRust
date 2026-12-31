@@ -5,9 +5,43 @@ use super::*;
 /// The rows that can be on screen now, by number.
 pub(super) unsafe fn in_view(list: HWND) -> std::ops::Range<isize> {
     let n = SendMessageW(list, LVM_GETITEMCOUNT, 0, 0);
+    // The icon views know neither their top row nor how many fit: both are looked up by place, as the rows follow each
+    // other there. Not on the desktop, where an icon lies anywhere.
+    if n > 200 && !desk() && SendMessageW(list, LVM_GETVIEW, 0, 0) != LV_VIEW_DETAILS as isize {
+        let mut cr: RECT = std::mem::zeroed();
+        GetClientRect(list, &mut cr);
+        let at = |i: isize| {
+            let mut r = RECT { left: LVIR_ICON as i32, /* the whole item would have its name measured */ ..std::mem::zeroed() };
+            (SendMessageW(list, LVM_GETITEMRECT, i as usize, &mut r as *mut _ as isize) != 0).then_some(r)
+        };
+        let first = first_where(0..n, |i| at(i).is_none_or(|r| r.bottom > 0));
+        let end = first_where(first..n, |i| at(i).is_none_or(|r| r.top >= cr.bottom));
+        return (first - ROUND).max(0)..(end + ROUND).min(n);
+    }
     let top = SendMessageW(list, LVM_GETTOPINDEX, 0, 0).max(0);
     let per_page = SendMessageW(list, LVM_GETCOUNTPERPAGE, 0, 0).max(16);
     top..(top + per_page * 2 + 8).min(n)
+}
+
+/// A few rows more on both sides: the pictures of one line need not start at the same height.
+const ROUND: isize = 24;
+
+/// The first of `all` for which `is` holds, its end if there is none; `is` never turns false again.
+fn first_where(all: std::ops::Range<isize>, is: impl Fn(isize) -> bool) -> isize {
+    let (mut a, mut b) = (all.start, all.end);
+    while a < b {
+        let mid = a + (b - a) / 2;
+        if is(mid) { b = mid } else { a = mid + 1 }
+    }
+    a
+}
+
+#[test]
+fn the_first_row_in_view_is_found() {
+    for n in [0, 1, 2, 7, 100] {
+        for k in 0..=n { assert_eq!(first_where(0..n, |i| i >= k), k); }
+    }
+    assert_eq!(first_where(5..9, |_| true), 5);
 }
 
 /// The square of item `i`'s picture in the icon views, while a part of it shows. The grouped view puts transparent rows above it.

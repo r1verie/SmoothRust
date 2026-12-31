@@ -41,7 +41,7 @@ pub(super) unsafe fn desktop_logfont() -> LOGFONTW {
         };
         let h = lf.lfHeight.abs().clamp(11, 36);
         lf.lfHeight = -h; // negative = character height, the sign the shell uses for LOGFONT
-        if lf.lfWeight == 0 { lf.lfWeight = 400; }
+        if !got { lf.lfWeight = FW_NORMAL as i32; }
         set_logfont_face(&mut lf, &face);
         *slot = Some((face.clone(), h, lf));
         (lf, face)
@@ -272,8 +272,8 @@ pub(crate) fn wrap_label(text: &str, max_w: i32, max_lines: usize, measure: &dyn
 /// Usable label width inside the desktop's square-proportioned icon tile. Other icon surfaces (the fences on the
 /// desktop) use this same rule so their wrapping breaks at the same words as the desktop labels.
 pub(crate) fn label_max_width(icon_px: i32, cell_w: i32) -> i32 {
-    let max_w = (icon_px + (icon_px * 11) / 10).max(icon_px + 34);
-    let min_w = icon_px + 26;
-    let tile_w = (cell_w - ui::sc(10)).min(max_w).max(min_w).min(cell_w.max(min_w));
-    (tile_w - ui::sc(4) * 2).max(24)
+    let tile_w = tile_width(icon_px, cell_w);
+    let width = tile_w - ui::sc(if icon_px < ui::sc(32) { 2 } else { 8 });
+    // Match the column parity so the centered caption lands on whole pixels.
+    (width - (width - cell_w).rem_euclid(2)).max(24)
 }

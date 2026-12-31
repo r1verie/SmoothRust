@@ -3,6 +3,22 @@
 
 use super::*;
 
+/// The folder the window shows, and when this program began.
+static SHOWN: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+pub(super) fn shown(dir: &Path) {
+    if desk() { return; } // the desktop has a guard of its own
+    if let Ok(mut s) = SHOWN.lock() { *s = Some(dir.to_path_buf()); }
+}
+
+/// The window comes back in the same folder after a crash. Not if it ended soon after it began: it would never stop.
+fn again() {
+    if BEGAN.get().is_none_or(|t| t.elapsed().as_secs() < 10) { return; }
+    let Some(dir) = SHOWN.try_lock().ok().and_then(|mut s| s.take()) else { return };
+    let _ = winrust_common::launch::own().arg(dir).spawn();
+}
+
 static NATIVE_CRASH_LOG_PATH: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
 
 /// Writes the exception code/address without touching the (possibly corrupted) heap beyond one open+write.
@@ -44,6 +60,8 @@ unsafe extern "system" fn native_crash_log(ei: *const windows::Win32::System::Di
         let _ = WriteFile(f, Some(bytes), Some(&mut written), None);
         let _ = CloseHandle(f);
     }
+    const STACK_OVERFLOW: usize = 0xC00000FD; // there is no room left for anything more
+    if code as u32 as usize != STACK_OVERFLOW { again(); }
     windows::Win32::System::Diagnostics::Debug::EXCEPTION_CONTINUE_SEARCH
     }
 }
@@ -62,6 +80,7 @@ fn prepare_log_dir() -> Option<PathBuf> {
 
 /// Installs the panic and native-crash breadcrumb hooks. Call once at the start of `main`.
 pub(super) fn install() {
+    let _ = BEGAN.set(std::time::Instant::now());
     // Prepare `%APPDATA%\WinRust` first, including on a fresh profile where the application directory does not exist
     // yet. If it cannot be prepared, the panic hook stays a no-op for the file and the native filter is not registered.
     let log_dir = prepare_log_dir();
@@ -80,6 +99,7 @@ pub(super) fn install() {
         if let Some(base) = winrust_common::home::local() {
             winrust_common::crash::record(&Path::new(&base).join("WinRust").join("rust-explorer-crash.log"), info);
         }
+        again();
         std::process::abort(); // written for panic = "abort"
     }));
     // native crashes (access violations in unsafe code) skip the Rust panic hook: record code + address relative to

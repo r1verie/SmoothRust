@@ -3,6 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::start::{Pin, Tile};
 use smooth_core::i18n::{own, tr};
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -69,11 +70,24 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::StartFolder(id) => {
+            vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
+        }
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
+            let start = st.start_pins();
+            if let Some(f) = st.start_folder().filter(|f| f.apps.contains(id)) {
+                v.push(i(g::BACK, tr("Move out of folder"), Act::MoveOut(f.id, id.clone())));
+            } else if start.0.iter().any(|p| matches!(p, Pin::App(a) if a == id)) {
+                // What dragging does, for the keyboard.
+                v.extend(start.folders().take(4).map(|f| i(g::FOLDER, &tr("Move to {}").replacen("{}", &f.name, 1), Act::Group(id.clone(), Tile::Folder(f.id)))));
+                if let Some(next) = start.neighbour(id) {
+                    v.push(i(g::ADD, &tr("New folder with {}").replacen("{}", &st.app_name(next), 1), Act::Group(id.clone(), Tile::App(next.into()))));
+                }
+            }
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(i(g::KEYBOARD, own("Keyboard shortcut…"), Act::OwnKey(id.clone())));
             if !gone.is_empty() {
@@ -98,14 +112,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 None,
             ]);
             v.extend(crate::tools::TOOLS[..crate::tools::IN_MENU].iter().map(|t| i(t.glyph, tr(t.name), Act::Run(t.line.into(), false))));
-            v.extend([
-                None,
-                i(g::FOLDER, tr("Files"), Act::Files),
-                i(g::SPEED, tr("Task Manager"), Act::Tasks),
-                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
-                None,
-                i(g::CLOSE, tr("Quit"), Act::Quit),
-            ]);
+            v.extend([None, i(g::FOLDER, tr("Files"), Act::Files), i(g::SPEED, tr("Task Manager"), Act::Tasks)]);
+            if !st.permanent.active {
+                v.push(i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer));
+            }
+            if !st.permanent.fixed() {
+                v.extend([None, i(g::CLOSE, tr("Quit"), Act::Quit)]);
+            }
             v
         }
         Menu::Language => {
@@ -150,6 +163,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }
             rows
+        }
+        Menu::Bluetooth(name) => {
+            let mut v = vec![];
+            if let Some(d) = st.net.devices.iter().find(|d| d.name == *name && d.audio) {
+                if d.connected {
+                    v.push(i(g::CLOSE, tr("Disconnect"), Act::Link(name.clone(), false)));
+                    v.push(i(g::SPEAKER, tr("Play through this device"), Act::Prefer(name.clone())));
+                } else {
+                    v.push(i(g::BLUETOOTH, tr("Connect"), Act::Link(name.clone(), true)));
+                }
+                v.push(None);
+            }
+            v.push(i(g::SETTINGS, tr("Open Windows settings"), Act::Url("ms-settings:bluetooth".into())));
+            v
         }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };

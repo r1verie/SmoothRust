@@ -4,9 +4,13 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
+use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Clip {
@@ -17,23 +21,52 @@ pub enum Clip {
     Png(Vec<u8>),
 }
 
-struct Open;
+/// One thread of ours at a time. Windows lets a program in twice, and what one thread was still
+/// reading was gone as soon as the other put something new in.
+static OURS: Mutex<()> = Mutex::new(());
+
+struct Open {
+    /// A window only to open it with. Without one, everybody else without one gets in too.
+    window: Option<HWND>,
+    _ours: MutexGuard<'static, ()>,
+}
 impl Open {
     fn new(owner: isize) -> Option<Open> {
+        let mut tries = 0..30;
         // Another program may be holding it for a moment.
-        for _ in 0..8 {
-            if unsafe { OpenClipboard(Some(crate::util::hwnd(owner))) }.is_ok() {
-                return Some(Open);
-            }
+        let mut again = || {
             std::thread::sleep(std::time::Duration::from_millis(5));
+            tries.next().is_some()
+        };
+        let ours = loop {
+            match OURS.try_lock() {
+                Ok(g) => break g,
+                Err(TryLockError::Poisoned(g)) => break g.into_inner(),
+                Err(TryLockError::WouldBlock) if again() => {}
+                Err(TryLockError::WouldBlock) => return None,
+            }
+        };
+        let window = match owner {
+            0 => Some(unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) }.ok()?),
+            _ => None,
+        };
+        let with = window.unwrap_or_else(|| crate::util::hwnd(owner));
+        loop {
+            if unsafe { OpenClipboard(Some(with)) }.is_ok() {
+                return Some(Open { window, _ours: ours });
+            }
+            if !again() {
+                window.map(|w| unsafe { DestroyWindow(w) });
+                return None;
+            }
         }
-        None
     }
 }
 impl Drop for Open {
     fn drop(&mut self) {
         unsafe {
             let _ = CloseClipboard();
+            self.window.map(|w| DestroyWindow(w));
         }
     }
 }
@@ -72,15 +105,20 @@ pub unsafe fn text_in(g: HGLOBAL) -> Option<String> {
 fn bytes(format: u32) -> Option<Vec<u8>> {
     unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0)) }
 }
+unsafe fn read_own(p: *const u8, to: &mut [u8]) -> bool {
+    to.is_empty() || unsafe { ReadProcessMemory(GetCurrentProcess(), p as _, to.as_mut_ptr() as _, to.len(), None) }.is_ok()
+}
 unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
     unsafe {
         let p = GlobalLock(g) as *const u8;
         if p.is_null() {
             return None;
         }
-        let v = std::slice::from_raw_parts(p, GlobalSize(g)).to_vec();
+        // Whoever filled it may take it back at any time. Read like this, that is no answer instead of a crash.
+        let mut v = vec![0u8; GlobalSize(g)];
+        let whole = read_own(p, &mut v);
         let _ = GlobalUnlock(g);
-        Some(v)
+        whole.then_some(v)
     }
 }
 
@@ -200,6 +238,42 @@ fn as_dib(p: &Pixels) -> Vec<u8> {
     }
     b
 }
+/// Copy an opaque crop straight from the frozen desktop to Windows' clipboard storage.
+/// Rows in a CF_DIB are bottom-up. The source alpha from BitBlt is undefined.
+fn crop_rows(dst:&mut [u8], src:&[u8], stride:usize, width:usize) {
+    for (to,from) in dst.chunks_exact_mut(width).rev().zip(src.chunks(stride)) {
+        to.copy_from_slice(&from[..width]);
+        for a in to[3..].iter_mut().step_by(4) { *a=255; }
+    }
+}
+pub fn write_crop(owner:isize, source:&[u8], stride:usize, w:u32,h:u32)->bool {
+    let width=w as usize*4;
+    if width==0 || h==0 || w>20000 || h>20000 || stride<width
+        || stride.checked_mul(h as usize-1).and_then(|n|n.checked_add(width)).is_none_or(|n|n>source.len()) {return false;}
+    let header=BITMAPINFOHEADER{biSize:40,biWidth:w as i32,biHeight:h as i32,biPlanes:1,biBitCount:32,..Default::default()};
+    let len=width*h as usize;
+    unsafe {
+        let Ok(g)=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,len+40) else{return false};
+        let ptr=GlobalLock(g).cast::<u8>();
+        if !ptr.is_null() {
+            ptr.cast::<BITMAPINFOHEADER>().write_unaligned(header);
+            crop_rows(std::slice::from_raw_parts_mut(ptr.add(40),len),source,stride,width);
+            let _=GlobalUnlock(g);
+            if let Some(_open)=Open::new(owner) {
+                if EmptyClipboard().is_ok() && SetClipboardData(CF_DIB.0 as u32,Some(HANDLE(g.0))).is_ok(){return true;}
+            }
+        }
+        let _=GlobalFree(Some(g));
+        false
+    }
+}
+#[test]
+fn crop_skips_padding_and_reverses_rows(){
+    let mut dst=[0;8];
+    crop_rows(&mut dst,&[1,2,3,0,9,9,9,9,4,5,6,0],8,4);
+    assert_eq!(dst,[4,5,6,255,1,2,3,255]);
+}
+
 fn put(format: u32, data: &[u8]) -> bool {
     unsafe {
         let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else { return false };
@@ -248,6 +322,27 @@ mod tests {
         let want = [[255, 255, 255, 255], [127, 127, 255, 255], [255, 0, 0, 255]];
         assert_eq!((back.w, back.h), (3, 2));
         assert_eq!(back.bgra, want.into_iter().chain([[0, 0, 0, 255]; 3]).flatten().collect::<Vec<u8>>());
+    }
+    /// A copy is taken while the memory goes away and comes back: an answer or none, never a crash.
+    #[test]
+    fn memory_that_goes_away_is_no_crash() {
+        use windows::Win32::System::Memory::{VirtualAlloc, VirtualFree, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE};
+        let n = 4 << 20;
+        unsafe {
+            let p = VirtualAlloc(None, n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            let mut v = vec![0u8; n];
+            assert!(read_own(p as _, &mut v));
+            VirtualFree(p, 0, MEM_RELEASE).unwrap();
+            assert!(!read_own(p as _, &mut v));
+        }
+    }
+    #[test]
+    fn one_thread_of_ours_at_a_time() {
+        // Not the clipboard itself: that is the user's.
+        let a = OURS.lock().unwrap_or_else(|e| e.into_inner());
+        let t = std::thread::spawn(|| Open::new(0).is_none());
+        assert!(t.join().unwrap());
+        drop(a);
     }
     #[test]
     fn many_files_are_kept_whole_or_not_at_all() {

@@ -127,24 +127,37 @@ unsafe fn draw_badge(dc: HDC, r: RECT, kind: BadgeKind) {
     SelectObject(dc, old);
 }
 
-/// Draws file-type badges over visible icon/thumbnail items in folder windows (skipped on desktop, Small icons and List view).
-pub(crate) unsafe fn draw_all(list: HWND, dc: HDC, cr: RECT) {
-    if desk() || !on() || viewmode::compact_icon() { return; }
-    SetBkMode(dc, TRANSPARENT as i32);
-    for i in overlays::in_view(list) {
-        let kind = ST.with(|c| c.try_borrow().ok().and_then(|st| {
-            if this_pc(&st.dir) && !searching() { return None; }
-            let r = st.rows.get(i as usize)?;
-            if r.hdr { return None; }
-            let is_link = crate::desk_arrow::is_shortcut_name(&r.name);
-            badge_for(&r.name, r.dir, is_link)
-        }));
-        let Some(kind) = kind else { continue; };
-        let Some(icon_r) = overlays::picture(list, i as usize, cr) else { continue; };
-        let px = (icon_r.right - icon_r.left).min(icon_r.bottom - icon_r.top);
-        if px <= 0 { continue; }
-        draw_badge(dc, badge_rect(icon_r, px), kind);
+/// Ask the list for callbacks only on items it is already painting. In icon
+/// view GETCOUNTPERPAGE can return the entire directory even for a tiny clip.
+pub(crate) unsafe fn prepaint() -> LRESULT {
+    let extra = if !desk() && on() && !viewmode::compact_icon() { CDRF_NOTIFYITEMDRAW } else { 0 };
+    (CDRF_NOTIFYPOSTPAINT | extra) as isize
+}
+
+pub(crate) unsafe fn draw_item(cd: &NMLVCUSTOMDRAW) -> LRESULT {
+    if cd.dwItemType != LVCDI_ITEM { return CDRF_DODEFAULT as isize; }
+    let list = cd.nmcd.hdr.hwndFrom;
+    let i = cd.nmcd.dwItemSpec;
+    let kind = ST.with(|c| c.try_borrow().ok().and_then(|st| {
+        if this_pc(&st.dir) && !searching() { return None; }
+        let row = st.rows.get(i)?;
+        if row.hdr { return None; }
+        badge_for(&row.name, row.dir, false)
+    }));
+    if let Some(kind) = kind {
+        let mut cr: RECT = std::mem::zeroed();
+        GetClientRect(list, &mut cr);
+        if let Some(r) = overlays::picture(list, i, cr) {
+            let px = (r.right - r.left).min(r.bottom - r.top);
+            if px > 0 {
+                let dc = cd.nmcd.hdc;
+                let old = SetBkMode(dc, TRANSPARENT as i32);
+                draw_badge(dc, badge_rect(r, px), kind);
+                SetBkMode(dc, old);
+            }
+        }
     }
+    CDRF_DODEFAULT as isize
 }
 
 #[cfg(test)]

@@ -368,6 +368,7 @@ fn scale((w, h): (f32, f32), at: Rect) -> f32 {
 fn place(t: &Tree, v: &IUnknown, at: Rect, seen: Rect, k: f32, radius: f32) -> Result<IDCompositionVisual2> {
     unsafe {
         let v: IDCompositionVisual2 = v.cast()?;
+        let _ = v.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);
         let clip = t.dev.CreateRectangleClip()?;
         clip.SetLeft2((seen.x - at.x) / k)?;
         clip.SetTop2((seen.y - at.y) / k)?;

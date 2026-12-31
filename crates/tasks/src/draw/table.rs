@@ -70,10 +70,18 @@ impl App {
                 g.soft(*r, g.px(12.0), th.bg.lerp(th.sel, lit));
             }
             let c = if enabled { th.text } else { th.dim.lerp(th.bg, 0.35) };
-            let gr = R::new(r.l + g.px(8.0), r.t, r.l + g.px(30.0), r.b);
+            // Centre the visible glyph and caption together at each DPI.
+            let caption = !label.is_empty() && r.w() > g.px(ICON_BTN_W);
+            let icon = g.small_icon_width(*glyph);
+            let gap = g.px(8.0);
+            let text = if caption { g.text_w(label, Font::Ui) } else { 0 };
+            let x = r.l + (r.w() - icon - gap - text) / 2;
+            let gr = if caption { R::new(x, r.t, x + icon, r.b) } else { *r };
             g.glyph(gr, *glyph, if enabled && *btn == Btn::Efficiency { Rgb(48, 209, 88) } else { c }, true);
-            if r.w() > g.px(ICON_BTN_W) {
-                g.text(R::new(r.l + g.px(32.0), r.t, r.r - g.px(8.0), r.b), label, Font::Ui, c);
+            if caption {
+                let left = gr.r + gap;
+                let dy = g.px(1.0);
+                g.text(R::new(left, r.t - dy, left + text + 1, r.b - dy), label, Font::Ui, c);
             }
         }
         g.hline(lay.band.l, lay.band.r, lay.band.b - 1, th.border);

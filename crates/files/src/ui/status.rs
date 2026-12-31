@@ -58,10 +58,9 @@ pub unsafe fn paint_status(h: HWND) {
     let snap = ST.with(|c| {
         c.try_borrow().ok().map(|s| {
             // selected count and the total size of the selected files
-            let (mut n, mut bytes, mut i) = (0usize, 0u64, -1isize);
-            loop {
-                i = SendMessageW(s.list, LVM_GETNEXTITEM, i as usize, LVNI_SELECTED as isize);
-                let Some(r) = usize::try_from(i).ok().and_then(|i| s.rows.get(i)) else { break };
+            let (mut n, mut bytes) = (0usize, 0u64);
+            for i in crate::listing::picked_rows(s.list) {
+                let Some(r) = s.rows.get(i) else { break };
                 if r.hdr { continue; }
                 n += 1;
                 if r.size != SIZE_UNKNOWN { bytes += r.size; } // folders count once their size is known

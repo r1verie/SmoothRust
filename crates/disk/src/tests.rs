@@ -115,7 +115,7 @@ fn save(c: &mut Canvas, name: &str) {
 fn what_is_drawn_can_be_clicked() {
     use winrust_common::home;
     fn look() -> home::Look {
-        home::Look { light: std::env::var_os("SMOOTH_LIGHT").is_some(), accent: 0x00f7_a27a, lang: winrust_common::Lang::En, glass: false, tint: 0.5 }
+        home::Look { light: std::env::var_os("SMOOTH_LIGHT").is_some(), accent: 0x00f7_a27a, lang: winrust_common::Lang::En, glass: false, tint: 0.5, square: false }
     }
     home::set(std::env::temp_dir().join(format!("smooth-disk-test-{}", std::process::id())));
     home::set_look(look);

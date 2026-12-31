@@ -177,6 +177,10 @@ impl App {
     pub fn snip(&mut self, panel: bool) {
         if self.st.cfg.general.snip_key {
             self.select(true, panel);
+        } else if self.st.permanent.active {
+            // The one of Windows needs Explorer.
+            self.close(false);
+            self.later(Tick::Snip, if panel { 350 } else { 1 });
         } else {
             self.close(false);
             util::thread("open", move || {

@@ -370,6 +370,8 @@ mod tests {
     fn users_page_groups_processes_by_account() {
         let mut d = Data::new(crate::store::Settings::default());
         d.refresh();
+        // User lookups start on the second sample, after the initial process list.
+        d.refresh();
         let me = d.procs.iter().find(|p| p.pid == std::process::id()).expect("свой процесс").user.clone();
         assert!(!me.is_empty() && me != "СИСТЕМА", "свой токен должен читаться: {me}");
         let mut exp = HashSet::new();

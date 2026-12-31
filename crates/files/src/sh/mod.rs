@@ -21,6 +21,7 @@ mod drop_util;
 mod drop;
 mod tab_drop;
 
+pub(crate) use portable::this_pc_drive_mask;
 pub use portable::{PORTABLE, is_portable, paste_target, portable_devices, portable_rows, portable_read, portable_listed, open_portable, PortablePidl, marshal_portable, enter_portable};
 use portable::name_of;
 

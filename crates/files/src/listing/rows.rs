@@ -18,10 +18,8 @@ pub(crate) fn resort_by_size(list: HWND) -> bool {
 fn resort(list: HWND, col: usize, asc: bool) -> usize {
     let (sel, focus) = ST.with_borrow(|st| {
         let mut sel = std::collections::HashSet::new();
-        let mut i = -1isize;
-        loop {
-            i = put(st.list, LVM_GETNEXTITEM, i as usize, LVNI_SELECTED as isize);
-            let Some(r) = usize::try_from(i).ok().and_then(|i| st.rows.get(i)) else { break };
+        for i in super::select::picked_rows(st.list) {
+            let Some(r) = st.rows.get(i) else { break };
             if !r.hdr { sel.insert(r.name.clone()); }
         }
         let fi = put(st.list, LVM_GETNEXTITEM, usize::MAX, LVNI_FOCUSED as isize);

@@ -82,6 +82,9 @@ unsafe fn scan_live_host(host: HWND, h: HWND, mons: &[RECT], live: &mut bool, cu
     }
 }
 
+/// Has a program with a live wallpaper asked for its place (0x052C)?
+pub fn live_asked() -> bool { WORKERW.get() != 0 }
+
 /// Checks for visible children inside WorkerW and updates live-alpha mode + non-fullscreen widget cutouts.
 pub unsafe fn check_live(h: HWND, list: HWND) {
     let (vx, vy, ..) = virt();
@@ -98,7 +101,8 @@ pub unsafe fn check_live(h: HWND, list: HWND) {
     if !adopted_alive {
         if !adopted.is_null() { WPE_POLL_LEFT.set(WPE_FAST_POLLS); }
         WPE_ADOPTED.set(0);
-        ensure_wpe_pair();
+        // two windows as large as all screens: only for a program that has asked for a place behind the icons
+        if live_asked() { ensure_wpe_pair(); }
     } else {
         hide_wpe_host();
     }

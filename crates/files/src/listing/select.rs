@@ -2,6 +2,18 @@
 
 use crate::*;
 
+/// `n` rows that have nothing to do with the ones before: nothing selected, from the top. LVM_DELETEALLITEMS would do as well,
+/// but goes through every row there was, though a list without rows of its own has nothing to delete: 0.1 s for 20 000.
+pub(crate) fn all_new(list: HWND, n: usize) {
+    let mut none: LVITEMW = unsafe { std::mem::zeroed() };
+    none.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+    put(list, LVM_SETITEMSTATE, usize::MAX, &none as *const _ as isize);
+    put(list, LVM_SETSELECTIONMARK, 0, -1);
+    put(list, LVM_ENSUREVISIBLE, 0, 0); // not to where it was scrolled
+    put(list, LVM_SETITEMCOUNT, n, 0);
+    put(list, LVM_ENSUREVISIBLE, 0, 0);
+}
+
 pub(crate) fn list_view(list: HWND, drives: bool) {
     unsafe { ui::margin_dirty(list) };
     let list_mode = viewmode::list() && !drives;
@@ -44,15 +56,26 @@ pub(crate) fn small_columns(list: HWND) {
     if put(list, LVM_GETITEMSPACING, 1, 0) & 0xFFFF != before { unsafe { InvalidateRect(list, ptr::null(), 0) }; }
 }
 
+/// The numbers of the selected rows, in order. The list is asked for each of them, which takes a while with thousands of
+/// rows: not when all are selected.
+pub(crate) fn picked_rows(list: HWND) -> impl Iterator<Item = usize> {
+    let n = put(list, LVM_GETITEMCOUNT, 0, 0);
+    let all = n > 0 && put(list, LVM_GETSELECTEDCOUNT, 0, 0) == n;
+    let mut i = -1isize;
+    std::iter::from_fn(move || {
+        i = if all { i + 1 } else { put(list, LVM_GETNEXTITEM, i as usize, LVNI_SELECTED as isize) };
+        usize::try_from(i).ok().filter(|_| i < n)
+    })
+}
+
 /// (list, current dir, full paths of the selected rows)
 pub(crate) fn selected() -> (HWND, PathBuf, Vec<PathBuf>) {
     ST.with_borrow(|st| {
         // Drive roots are destinations, not ordinary rows you can cut, rename or delete.
         if this_pc(&st.dir) && !ui::searching() { return (st.list, st.dir.clone(), Vec::new()); }
-        let (mut sel, mut i) = (vec![], -1isize);
-        loop {
-            i = put(st.list, LVM_GETNEXTITEM, i as usize, LVNI_SELECTED as isize);
-            let Some(r) = usize::try_from(i).ok().and_then(|i| st.rows.get(i)) else { break };
+        let mut sel = vec![];
+        for i in picked_rows(st.list) {
+            let Some(r) = st.rows.get(i) else { break };
             if !r.hdr && !is_special_row(&r.name) { sel.push(crate::exact::row_path(&st.dir, &r.name)); } // namespace rows and the home folder are not files to delete, copy or drag
         }
         (st.list, st.dir.clone(), sel)

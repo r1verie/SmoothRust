@@ -305,6 +305,15 @@ impl<'a> G<'a> {
     }
 
     /// An icon of the font in the middle of `r`: what is seen of it, for the font leaves more room on some sides.
+    pub fn small_icon_width(&self, ch: char) -> i32 {
+        unsafe {
+            let old = SelectObject(self.dc, self.fonts.get(Font::IconsSm) as HGDIOBJ);
+            let width = self.fonts.ink(self.dc, Font::IconsSm, ch).map(|k| k.w());
+            SelectObject(self.dc, old);
+            width.unwrap_or_else(|| self.px(12.0))
+        }
+    }
+
     pub fn glyph(&self, r: R, ch: char, c: Rgb, small: bool) {
         let f = if small { Font::IconsSm } else { Font::Icons };
         let mut b = [0u16; 2];

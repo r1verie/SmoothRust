@@ -67,9 +67,6 @@ pub(crate) fn refresh_look() {
     for hwnd in hwnds { if hwnd != 0 { lower_fence(hwnd as *mut _); apply_opacity(hwnd as *mut _); unsafe { InvalidateRect(hwnd as *mut _, ptr::null(), 0) }; } }
 }
 
-// (the former self-probe on the 2 s timer is gone: the UI thread probing itself proved nothing; the independent
-// watchdog thread below is the real hang detector)
-
 pub(crate) fn register_class() {
     if CLASS.swap(true, Relaxed) { return; }
     let cls = w("WinRustFence"); // the wide name must outlive the class registration

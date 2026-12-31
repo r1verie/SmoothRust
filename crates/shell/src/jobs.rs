@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 /// Everything that arrives from other threads.
 pub enum Msg {
     Key(os::keys::Key),
+    Gesture(smooth_core::gesture::Gesture),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
@@ -39,6 +40,10 @@ pub enum Msg {
     Notes(os::notify::Event),
     /// Windows wanted to show a notification.
     Banner,
+    /// This app was told that a notification of it was clicked, or nobody in it listens.
+    Told(String, bool),
+    /// Whether an administrator could end the start with Windows.
+    Autostart(bool),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats),
@@ -48,6 +53,8 @@ pub enum Msg {
     Fetched(Result<smooth_core::release::Version, String>),
     /// It has taken the place of this one, which can end.
     Swapped(Result<(), String>),
+    /// Permanent mode was switched, or not.
+    Permanent(crate::permanent::Outcome),
     /// How much memory the cleaning gave.
     Freed(u64),
     Copied(Copied),
@@ -220,6 +227,7 @@ pub fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied
 
 #[derive(Clone, Copy)]
 pub struct StatsAsk {
+    pub network: bool,
     pub disks: bool,
     pub disk_activity: bool,
     /// Also list which programs take the most.
@@ -240,7 +248,7 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             if ask.top {
                 link.send(Msg::Top(s.top(6)));
             }
-            link.send(Msg::Stats(s.sample(ask.disks, ask.disk_activity)));
+            link.send(Msg::Stats(s.sample_requested(ask.disks, ask.disk_activity, ask.network)));
         }
     });
     tx

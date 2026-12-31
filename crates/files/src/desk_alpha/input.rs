@@ -1,6 +1,6 @@
-use super::*; use super::label::{ensure_label, mark_surface_dirty, request_render}; use super::render::{render_core};
+use super::*; use super::label::{mark_surface_dirty, request_render}; use super::render::{render_core};
 use std::mem::size_of;
-use crate::{desk, put, ui};
+use crate::{desk, put};
 use crate::wm::WM_DESK_RENDER;
 use super::WM_MOUSELEAVE;
 
@@ -151,21 +151,15 @@ unsafe fn tile_lbutton_down(h: HWND, wp: WPARAM, pt: POINT, idx: usize) {
 }
 
 unsafe fn apply_item_sel(list: HWND, mut want_fn: impl FnMut(&ItemLayout) -> bool, sync_list: bool) -> RECT {
-    let sp = put(list, LVM_GETITEMSPACING, 0, 0) as u32;
-    let (cw, ch, px, fpx) = STATE.with_borrow(|s| (s.cw, s.ch, s.icon_px.max(1), s.font_px.max(10.0)));
-    let cell_w = ((sp & 0xFFFF) as i32).max(px + ui::sc(28));
-    let (pad_top, gap, pad_bot) = (ui::sc(6), ui::sc(5), ui::sc(6));
     let (mut changes, mut dirty) = (vec![], RECT { left: 0, top: 0, right: 0, bottom: 0 });
     STATE.with_borrow_mut(|s| {
         for it in s.items_mut() {
             let want = want_fn(it);
             if want != it.sel {
-                let old = it.tile;
+                // Painting and hit-testing share the layout computed by render.
+                // Selecting an icon must never move its label.
                 it.sel = want;
-                let th = ensure_label(&it.name, it.max_lbl_w, fpx, label_lines(want)).map_or((fpx * 1.4).ceil() as i32, |v| v.3);
-                let (new_r, _, lbl_top) = compute_tile_rect(it.cx, it.iy, px, cell_w, th, pad_top, gap, pad_bot, cw, ch);
-                it.tile = new_r; it.lbl_top = lbl_top;
-                dirty = rect_union(dirty, rect_inflate(rect_union(old, new_r), 6));
+                dirty = rect_union(dirty, rect_inflate(it.tile, 6));
                 if sync_list { changes.push((it.idx, want)); }
             }
         }
@@ -207,6 +201,10 @@ pub(super) unsafe extern "system" fn desk_list_sub(h: HWND, m: u32, wp: WPARAM, 
         WM_TIMER if wp == super::rename::BLINK_TIMER_ID => { super::rename::blink_tick(h); return 0; }
         WM_SIZE => { let r = DefSubclassProc(h, m, wp, lp); mark_surface_dirty(); render_core(h, None, None); return r; }
         WM_LBUTTONDOWN => {
+            // The desktop is shown without activation at startup. A deliberate click
+            // on it must give its icon list the keyboard.
+            SetForegroundWindow(GetAncestor(h, GA_ROOT));
+            SetFocus(h);
             crate::fences::clear_selections(); let hit = hit_item(h, pt); // clicking the desktop or one of its icons cancels fence highlights
             if hit < 0 {
                 SetFocus(h); SetCapture(h);

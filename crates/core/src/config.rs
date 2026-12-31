@@ -15,7 +15,10 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(
+    /// Where on the screen the bar is. At the left and the right it stands upright.
+    Edge { Bottom, Top, Left, Right }
+);
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -32,6 +35,10 @@ choice!(
 choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
+);
+choice!(
+    /// The battery on the bar: the icon of Windows, a ring like the memory and the disk, or a filled one with round corners.
+    BatteryLook { Classic, Ring, Rounded }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
@@ -154,21 +161,28 @@ pub struct General {
     /// `auto`, or the code of one of the languages in `i18n`.
     pub language: String,
     pub name: String,
+    /// The picture of the Windows account in Start, where there is one.
+    pub account_picture: bool,
     pub size: Size,
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
+    /// The pill shows the brightness when it changes.
+    pub brightness: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     /// Win+Shift+R records the screen.
     pub record_key: bool,
     /// Win+Shift+S opens our snipping tool, not the one of Windows.
     pub snip_key: bool,
+    /// Three and four fingers on a precision touchpad. Not chosen: only where Windows has no gestures of its own, in Permanent mode.
+    pub touchpad_gestures: Option<bool>,
     /// Folders and Win+E open the file manager in here.
     #[serde(alias = "own_apps")]
     pub own_files: bool,
     /// Ctrl+Shift+Esc and Ctrl+Alt+Del open the task manager in here.
+    pub smooth_snip: Option<bool>,
     pub own_tasks: bool,
     /// Pictures in the file manager open in the viewer in here, and Windows offers it under "Open with".
     pub own_pictures: bool,
@@ -180,7 +194,10 @@ pub struct General {
     pub own_desktop: bool,
     /// Alt+Space opens the quick search.
     pub find_key: bool,
+    pub settings_key: u8,
     pub clock: Clock,
+    pub show_seconds: bool,
+    pub clock_format: String,
     pub week_starts_monday: bool,
     /// New versions are fetched and put in place without a question.
     pub updates: bool,
@@ -192,6 +209,8 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
+    /// How round the corners of islands, buttons, panels, menus and windows are, in per cent. At 0 they are square.
+    pub corners: f32,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
@@ -199,8 +218,20 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub genie: bool,
     pub marquee: bool,
     pub album_colour: bool,
+    /// The pill is equally wide for every song.
+    pub steady_song: bool,
+}
+
+/// Where an island stands: with the others in the middle, or apart from them where the bar starts or ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Stand {
+    Row,
+    Start,
+    End,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -211,26 +242,46 @@ pub struct Bar {
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
-    /// Open panels beside the bar without moving its islands.
+    /// Open panels beside the bar without moving its islands. See `floats`.
     pub floating_panels: bool,
     /// Start grows out of the apps, where its button is, and not out of the pill.
     pub start_at_icon: bool,
+    /// The islands stay where they are: the pill does not move, and one that grows moves only those outside of it.
+    pub locked: bool,
+    /// How far from the middle of the screen the pill stood when they were locked, by the place of the screen.
+    pub locked_at: BTreeMap<String, f32>,
+    /// The pill is no taller than the other islands.
+    pub same_height: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    pub work_area_gap: u8,
+    pub edge_gap: u8,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    pub battery: BatteryLook,
     pub disk: DiskShows,
+    /// Where islands stand that have been told. See `stand`.
+    pub stands: BTreeMap<Island, Stand>,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
-    pub start_pins: Option<Vec<String>>,
+    /// Start is at the end of the apps that is away from the pill, out of which it opens. See `start_left`.
+    pub start_far: bool,
+    /// How it was said until 1.0.5, before Start went along with the pill.
+    #[serde(skip_serializing)]
+    start_on_left: Option<bool>,
+    /// Where folders were kept before `start_pins` had them: the name of the folder of an app.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub start_folders: BTreeMap<String, String>,
+    pub start_pins: Option<crate::start::StartPins>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    pub all_tray_icons: bool,
 }
 
 impl Bar {
@@ -248,14 +299,23 @@ impl Bar {
 }
 
 impl Bar {
+    /// Is Start at the left end of the apps? It stays on the side of the pill, wherever that is put.
+    pub fn start_left(&self) -> bool { self.pill_left() != self.start_far }
+    fn pill_left(&self) -> bool {
+        let line = self.in_line();
+        let at = |i| line.iter().position(|o| *o == i);
+        at(Island::Pill) < at(Island::Apps)
+    }
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const GAP_MAX: u8 = 32;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Home {
     pub media: bool,
+    pub media_pill: bool,
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
@@ -281,6 +341,12 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Folders beside the power button of Start. Off until they are wanted.
+    pub explorer: bool,
+    pub downloads: bool,
+    pub documents: bool,
+    pub pictures: bool,
+    pub videos: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -369,22 +435,29 @@ impl Default for General {
         Self {
             language: crate::i18n::AUTO.into(),
             name: String::new(),
+            account_picture: true,
             size: Size::Normal,
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
             media_keys: true,
+            brightness: true,
             clips_key: true,
             record_key: true,
             snip_key: true,
+            touchpad_gestures: None,
             own_files: true,
+            smooth_snip: None,
             own_tasks: true,
             own_pictures: true,
             own_texts: true,
             own_media: false,
             own_desktop: true,
             find_key: true,
+            settings_key: 0,
             clock: Clock::Auto,
+            show_seconds: false,
+            clock_format: String::new(),
             week_starts_monday: true,
             updates: true,
             welcomed: false,
@@ -396,13 +469,60 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
+            corners: 100.0,
             tint: 0.62,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            genie: false,
             marquee: true,
             album_colour: true,
+            steady_song: false,
+        }
+    }
+}
+impl Bar {
+    /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: it
+    /// is too narrow to grow into one.
+    pub fn floats(&self) -> bool {
+        self.floating_panels || self.edge.upright()
+    }
+}
+impl Bar {
+    /// The button for the desktop goes from the end of the row to the corner, where Windows has its own, unless it was told
+    /// where to stand.
+    pub fn stand(&self, i: Island) -> Stand {
+        let corner = i == Island::ShowDesktop && self.order.last() == Some(&i);
+        self.stands.get(&i).copied().unwrap_or(if corner { Stand::End } else { Stand::Row })
+    }
+    pub fn set_stand(&mut self, i: Island, to: Stand) {
+        if i == Island::Pill && self.stand(i) != to {
+            // Where it was held is no place for it any more.
+            self.locked_at.clear();
+        }
+        self.stands.insert(i, to);
+    }
+    /// The islands as they are seen, from the start of the bar to its end.
+    pub fn in_line(&self) -> Vec<Island> {
+        let mut v = self.order.clone();
+        v.sort_by_key(|i| match self.stand(*i) {
+            Stand::Start => 0,
+            Stand::Row => 1,
+            Stand::End => 2,
+        });
+        v
+    }
+    /// One of them changes places with the next in its group.
+    pub fn swap(&mut self, a: Island, b: Island) {
+        // Said now, as the last place says something about the button for the desktop.
+        for i in [a, b] {
+            self.stands.insert(i, self.stand(i));
+        }
+        let mut v = self.in_line();
+        if let (Some(x), Some(y)) = (v.iter().position(|i| *i == a), v.iter().position(|i| *i == b)) {
+            v.swap(x, y);
+            self.order = v;
         }
     }
 }
@@ -416,24 +536,35 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             start_at_icon: true,
+            same_height: false,
+            locked: false,
+            locked_at: BTreeMap::new(),
             hide: Hide::Never,
             reserve_space: true,
+            work_area_gap: 8,
+            edge_gap: 8,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            battery: BatteryLook::Classic,
+            stands: BTreeMap::new(),
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
+            start_far: false,
+            start_on_left: None,
+            start_folders: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            all_tray_icons: false,
         }
     }
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, media_pill: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -443,7 +574,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, everywhere: false, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, everywhere: false, recent: true, all_apps: true, explorer: false, downloads: false, documents: false, pictures: false, videos: false }
     }
 }
 impl Default for Alerts {
@@ -518,6 +649,10 @@ impl Config {
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
         }
+        let format = crate::bar_clock::pattern(&self.general.clock_format);
+        if format != self.general.clock_format {
+            self.general.clock_format = format.to_owned();
+        }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
@@ -525,7 +660,18 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        // Only the left was a choice; the right was simply how it came.
+        if self.bar.start_on_left.take() == Some(true) {
+            self.bar.start_far = !self.bar.pill_left();
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        if let Some(pins) = &mut self.bar.start_pins {
+            pins.adopt(&std::mem::take(&mut self.bar.start_folders));
+            pins.repair();
+        }
+        self.look.corners = if self.look.corners.is_finite() { self.look.corners.clamp(0.0, 100.0).round() } else { 100.0 };
+        self.bar.work_area_gap = self.bar.work_area_gap.min(Bar::GAP_MAX);
+        self.bar.edge_gap = self.bar.edge_gap.min(Bar::GAP_MAX);
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -558,6 +704,38 @@ mod tests {
         assert_eq!([on(QuietApps::Off), on(QuietApps::Battery), on(QuietApps::Always)], [[false, false], [false, true], [true, true]]);
     }
     #[test]
+    fn start_stays_on_the_side_of_the_pill() {
+        let of = |t: &str| Config::parse(&format!("[bar]\n{t}")).bar;
+        let (right, left) = ("order = ['apps', 'pill', 'status']", "order = ['pill', 'apps', 'status']");
+        assert!(!of(right).start_left() && of(left).start_left());
+        assert!(of(&format!("{right}\nstart_far = true")).start_left() && !of(&format!("{left}\nstart_far = true")).start_left());
+        // from 1.0.5
+        assert!(of(&format!("{right}\nstart_on_left = true")).start_left() && of(&format!("{left}\nstart_on_left = true")).start_left());
+        assert!(!of(&format!("{right}\nstart_on_left = false")).start_left() && of(&format!("{left}\nstart_on_left = false")).start_left());
+        let mut c = Config::parse(&format!("[bar]\n{right}\nstart_on_left = true"));
+        c.bar.order.swap(0, 1);
+        let again = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(again == c && !again.bar.start_left());
+    }
+    #[test]
+    fn taskbar_clock_defaults_and_round_trip() {
+        let mut c = Config::parse("[general]\nclock = 'h12'");
+        assert!(!c.general.show_seconds && c.general.clock_format.is_empty());
+        c.general.show_seconds = true;
+        c.general.clock_format = "d/m | dddd dd mmmm | HH:nn:ss".into();
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved.general, c.general);
+    }
+    #[test]
+    fn music_in_the_pill_keeps_the_old_default_and_remembers_the_choice() {
+        let mut c = Config::parse("[home]\nmedia = true");
+        assert!(c.home.media_pill);
+        c.home.media_pill = false;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!saved.home.media_pill);
+        assert!(saved.home.media);
+    }
+    #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
@@ -584,14 +762,30 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        c.bar.locked_at.insert("-1920,0".into(), 156.5);
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
+        assert_eq!(c.bar.stand(Island::ShowDesktop), Stand::Row);
         c.bar.order.push(Island::ShowDesktop);
-        c.bar.order.push(Island::Gpu);
         c.unplugged = Unplugged { close: true, apps: vec!["C:/R/R.exe".into()], quiet: QuietApps::Battery };
         c.search.everywhere = true;
         c.keys.own = vec![OwnKey { keys: "Ctrl+Alt+T".into(), open: r"C:\Films".into() }];
         (c.alerts.gpu, c.rates) = (true, Rates { auto: true, battery: 120, plugged: 240 });
+        assert_eq!(c.bar.stand(Island::ShowDesktop), Stand::End);
+        c.bar.set_stand(Island::ShowDesktop, Stand::Start);
+        c.bar.set_stand(Island::Cpu, Stand::End);
+        assert_eq!((c.bar.in_line()[0], c.bar.in_line().last()), (Island::ShowDesktop, Some(&Island::Cpu)));
+        assert_eq!(c.bar.stand(Island::ShowDesktop), Stand::Start);
+        c.bar.order.push(Island::Gpu);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn bar_gaps_are_independent_and_old_settings_keep_the_edge_default() {
+        let old = Config::parse("[bar]\nwork_area_gap = 19");
+        assert_eq!((old.bar.edge_gap, old.bar.work_area_gap), (8, 19));
+        let changed = Config::parse("[bar]\nedge_gap = 24\nwork_area_gap = 0");
+        assert_eq!((changed.bar.edge_gap, changed.bar.work_area_gap), (24, 0));
+        assert_eq!(Config::parse("[bar]\nedge_gap = 240").bar.edge_gap, Bar::GAP_MAX);
     }
 
     #[test]

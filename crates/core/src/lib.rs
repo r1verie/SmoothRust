@@ -1,5 +1,6 @@
 //! Everything the shell decides without asking Windows. All of it is unit-tested.
 pub mod agents;
+pub mod bar_clock;
 pub mod bubble;
 pub mod calc;
 pub mod codes;
@@ -7,6 +8,7 @@ pub mod config;
 pub mod date;
 pub mod edit;
 pub mod feeds;
+pub mod gesture;
 pub mod i18n;
 pub mod ics;
 pub mod layout;
@@ -16,6 +18,7 @@ pub mod refresh;
 pub mod release;
 pub mod removal;
 pub mod search;
+pub mod start;
 pub mod stash;
 pub mod store;
 pub mod tasks;

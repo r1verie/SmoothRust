@@ -239,9 +239,10 @@ impl App {
             self.rebuild();
         }
         let hwnd = self.win.handle.hwnd().map_or(0, |h| h as usize);
-        self.data.borrow_mut().warm_up(move || unsafe {
-            PostMessageW(hwnd as _, COUNTING, 0, 0);
-        });
+        let tell = move |what: u32| unsafe {
+            PostMessageW(hwnd as _, what, 0, 0);
+        };
+        self.data.borrow_mut().warm_up(move || tell(COUNTING), move || tell(ARRIVED));
         // what is used can only be told from two readings
         self.soon(300);
     }
@@ -263,6 +264,15 @@ impl App {
         }
     }
 
+    /// The video cards are there, or more is known about them: shown at once, also while updates are paused.
+    pub fn on_adapters(&self) {
+        // A reading that is on its way takes them along; waiting for it here would hold the window up.
+        if !self.gathering.get() {
+            self.data.borrow_mut().take_warm();
+            self.ticked(vec![]);
+        }
+    }
+
     /// The background reading is there.
     pub fn on_gathered(&self) {
         let Ok(g) = self.gathered.1.try_recv() else { return };
@@ -275,6 +285,7 @@ impl App {
             PerfKind::Nic(i) => self.data.borrow().nics.get(i).map(|n| n.name.clone()),
             _ => None,
         };
+        self.data.borrow_mut().take_warm();
         let notes = self.data.borrow_mut().apply(g);
         if let Some(name) = nic { // an adapter that went moves the others up
             let i = self.data.borrow().nics.iter().position(|n| n.name == name);
@@ -332,9 +343,18 @@ impl App {
     }
 
     pub fn on_search_changed(&self) {
+        if let Some(hwnd) = self.win.handle.hwnd() {
+            // Let the edit paint its text and caret before filtering the table.
+            if unsafe { SetTimer(hwnd, super::SEARCH_TIMER, 32, None) } != 0 { return; }
+        }
+        self.apply_search();
+    }
+
+    pub fn apply_search(&self) {
         let t = self.search.text();
         {
             let mut ui = self.ui.borrow_mut();
+            if ui.search == t { return; }
             ui.search = t;
             ui.scroll = 0.0;
             ui.hold = None;

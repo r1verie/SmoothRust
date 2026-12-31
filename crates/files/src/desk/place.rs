@@ -33,7 +33,10 @@ pub(super) fn take_pending_area_pt(list: HWND, names: &[String]) -> Option<(Stri
 
 /// The grid cell containing a click at primary-area coordinates `(x, y)`.
 pub(super) fn click_cell(grid: &Grid, (x, y): (i32, i32)) -> (i32, i32) {
-    (x.div_euclid(grid.cx), y.div_euclid(grid.cy))
+    grid.cells.iter().copied().find(|&cell| {
+        let (left, top) = grid.at(cell);
+        (left..left + grid.cx).contains(&x) && (top..top + grid.cy).contains(&y)
+    }).unwrap_or_else(|| (x.div_euclid(grid.cx), y.div_euclid(grid.cy)))
 }
 
 /// Like Grid::cell, but tolerates the narrow right-edge column remnant and the last half-row of a work area: a saved
@@ -92,6 +95,16 @@ pub(super) fn plan_later(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn click_cell_respects_monitor_origin() {
+        let g = Grid::new(76, 72, &[(0, 0, 1920, 1010), (-1920, -8, 0, 1010)]);
+        for &cell in &g.cells {
+            let (x, y) = g.at(cell);
+            assert_eq!(click_cell(&g, (x + 38, y + 36)), cell);
+            assert_eq!(g.cell((x, y)), Some(cell));
+        }
+    }
 
     #[test]
     fn click_cell_floors_inside_the_clicked_cell() {

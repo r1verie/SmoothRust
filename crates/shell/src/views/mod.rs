@@ -41,8 +41,12 @@ pub mod topic {
     pub const PRIVACY: u32 = 1 << 20;
     pub const PILL: u32 = 1 << 21;
     pub const VIEW: u32 = 1 << 22;
+    pub const POSITION: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const BAR_CLOCK: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
+    /// What comes by itself and not from the user.
+    pub const NEWS: u32 = CLOCK | BAR_CLOCK | MEDIA | STATS | NOTES | WEATHER | AGENDA | LISTS | TIMER | GITHUB | SCREEN;
 }
 
 /// What a surface is called, for those who cannot see it.
@@ -55,6 +59,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => clips::shot_name(st).into(),
+        What::StartFolder(_) => st.start_folder().map_or_else(|| tr("Folder").into(), |f| f.name),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
@@ -74,7 +79,7 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Status) => CLOCK | BAR_CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
@@ -87,7 +92,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW,
-        What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Find => SEARCH | ICONS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -99,6 +104,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        What::Settings(Page::General) => VIEW | EDIT | ICONS | CLOCK | BAR_CLOCK,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS,
     }
 }
@@ -148,7 +154,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
-        What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::StartFolder(id) => (format!("folder{id}"), String::new()),
+        What::Settings(p) => ("settings".into(), format!("{p:?}{}", settings::finding(st))),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -160,6 +167,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
+        What::StartFolder(_) => start::folder_size(st, ctx),
         What::Find => find::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -188,7 +196,6 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 pub fn shadow(w: &What, ctx: Ctx) -> (Cast, f32) {
     match w {
         What::Find => (Cast::Find, find::zoom(ctx)),
-        What::Island(_) => (Cast::Bar, 1.0),
         What::Menu(_) | What::Carried(_) => (Cast::Menu, 1.0),
         What::Tip(_) => (Cast::Tip, 1.0),
         _ => (Cast::Panel, 1.0),
@@ -196,16 +203,16 @@ pub fn shadow(w: &What, ctx: Ctx) -> (Cast, f32) {
 }
 /// Corner radius of the glass.
 pub fn radius(w: &What, r: Rect) -> f32 {
-    let h = r.h;
-    match w {
+    let round = match w {
         What::Find => find::radius(r.w),
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Island(_) => (r.w.min(r.h) / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
-    }
+    };
+    round * smooth_compose::painter::corners()
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
@@ -213,6 +220,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
+        What::StartFolder(_) => start::folder(ui),
         What::Find => find::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -235,10 +243,19 @@ pub fn draw(ui: &mut Ui, w: &What) {
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
+pub fn body_in_view(ui: &mut Ui, w: &What, top: f32, bottom: f32) {
+    if let What::Settings(page) = w {
+        settings::body_in_view(ui, *page, Some((top, bottom)));
+    } else {
+        body(ui, w);
+    }
+}
+
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
         What::Start => start::body(ui),
+        What::StartFolder(_) => start::folder_body(ui),
         What::Clips => clips::body(ui),
         What::Find => find::body(ui),
         What::Quick(q) => quick::body(ui, *q),

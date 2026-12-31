@@ -6,21 +6,27 @@ use crate::*;
 use std::{cell::{Cell, RefCell}, sync::Mutex, time::Instant};
 use windows_sys::Win32::Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*};
 
+mod hdr;
 mod load;
+mod document;
 mod player;
 mod psd;
 mod stage;
 pub use load::{Media, Pic, is_drawing, picture};
-use load::Loaded;
+use load::{Later, Loaded};
 use player::Player;
 use smooth_shapes::geom::{Rect, rect};
 use stage::Stage;
 
 const CLASS: &str = "RxLook";
+const DISMISS_DOC: u32 = WM_APP + 83;
 const LOADED: u32 = WM_APP + 71;
 const GONE: usize = 4;
 const CLOCK: usize = 5;
 const DESK: usize = 6;
+const WAIT: usize = 7;
+/// For so long a picture may still come before the card is shown without it: changed at once, it would twitch.
+const GRACE: u32 = 60;
 const HEAD: f32 = 40.0;
 const PAD: f32 = 18.0;
 const INFO: f32 = 190.0;
@@ -77,12 +83,14 @@ struct Look {
     root: HWND,
     path: PathBuf, // asked for, maybe not there yet
     file: Option<Loaded>,
+    next: Option<Loaded>, // waits a moment for its picture
     stage: Stage,
     lay: Lay,
     at: (f32, f32), // its middle, in pixels of the stage
     spot: Option<RECT>, // where the file is on the screen; none once the card was moved by hand
     work: RECT,
     leaving: bool,
+    document: Option<document::Viewer>,
     player: Option<Player>,
     video: HWND,
     hot: Option<Part>,
@@ -105,81 +113,136 @@ struct Keys {
 impl Keys { fn new() -> Self { let now = Instant::now(); Self { on: true, said: None, sign: Fade::new(), seen: -1.0, aim: None, sought: now, step: now, drawn: None } } }
 thread_local! {
     static LOOK: RefCell<Option<Look>> = const { RefCell::new(None) };
-    static HELD: Cell<bool> = const { Cell::new(false) }; // the space bar, since it opened the card
+    static HELD: Cell<Option<u32>> = const { Cell::new(None) }; // when the space bar went down, until it is let go
 }
 type Job = (usize, usize, PathBuf, (i32, i32));
 static LATEST: AtomicUsize = AtomicUsize::new(0);
 /// What to read next, and whether a thread is there for it.
 static NEXT: Mutex<(Option<Job>, bool)> = Mutex::new((None, false));
+enum Read { Card(Loaded), Later(Later) }
+/// Read for the card of that number, and not yet taken by the window.
+static DONE: Mutex<Vec<(usize, Read)>> = Mutex::new(Vec::new());
+/// How many big files are being read. Another card does not wait for those before it, but there are never many.
+static BIG: AtomicUsize = AtomicUsize::new(0);
 
 /// Is a card open (or about to be)? One that is closing is not.
 pub fn open() -> bool { LOOK.with_borrow(|l| l.as_ref().is_some_and(|l| !l.leaving)) }
-/// The space bar was let go, and the card goes with it.
-pub fn key_up() { HELD.set(false); close(); }
+pub fn owns_focus(h: HWND) -> bool {
+    LOOK.try_with(|l| l.try_borrow().is_ok_and(|v| v.as_ref().is_some_and(|l| l.win == h || unsafe { IsChild(l.win, h) != 0 }))).unwrap_or(false)
+}
+/// What the space bar does. The settings of Smooth Desktop leave a mark for the second and the third.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way { Both, Hold, Press }
+fn way() -> Way {
+    let mark = |name| crate::desk::pos_file().with_file_name(name).exists();
+    if mark("hold-preview") { Way::Hold } else if mark("press-preview") { Way::Press } else { Way::Both }
+}
+/// Held for longer than this, in milliseconds, the space bar only shows the card for as long as it is down.
+const LONG: u32 = 350;
+/// Does the card go when the space bar is let go after so long?
+fn goes(way: Way, held: u32) -> bool {
+    match way { Way::Both => held >= LONG, Way::Hold => true, Way::Press => false }
+}
+/// The space bar was let go. By the time of the messages: a card that takes a while to come makes no long press of a tap.
+pub fn key_up() { let_go(HELD.get().map_or(0, |since| (unsafe { GetMessageTime() } as u32).wrapping_sub(since))); }
+/// The same for who knows how long it was held.
+pub fn let_go(held: u32) {
+    release();
+    if open() && goes(way(), held) { close(); }
+}
+pub fn release() { HELD.set(None); }
 
 fn ask(win: HWND, path: PathBuf, sizes: (i32, i32)) {
     let id = LATEST.fetch_add(1, Relaxed) + 1;
     let mut next = NEXT.lock().unwrap();
     next.0 = Some((id, win as usize, path, sizes));
     if std::mem::replace(&mut next.1, true) { return; }
-    std::thread::spawn(|| loop {
-        let (id, win, path, (most, icon)) = {
-            let mut next = NEXT.lock().unwrap();
-            let Some(job) = next.0.take() else { next.1 = false; return };
-            job
-        };
-        let go = || LATEST.load(Relaxed) == id;
-        let it = Box::into_raw(Box::new(load::load(path, most, icon, &go)));
-        if !go() || unsafe { PostMessageW(win as HWND, LOADED, id, it as isize) } == 0 { drop(unsafe { Box::from_raw(it) }); }
+    std::thread::spawn(|| {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        loop {
+            let (id, win, path, (most, icon)) = {
+                let mut next = NEXT.lock().unwrap();
+                let Some(job) = next.0.take() else { next.1 = false; return };
+                job
+            };
+            let go = || LATEST.load(Relaxed) == id;
+            let card = load::quick(path.clone(), most, icon);
+            let more = card.more;
+            done(id, win, Read::Card(card));
+            if !more || !go() { continue; }
+            // From here on another thread may take what is asked for next.
+            let alone = BIG.fetch_add(1, Relaxed) < 2;
+            if alone { NEXT.lock().unwrap().1 = false; }
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
+            done(id, win, Read::Later(load::slow(&path, most, &go)));
+            BIG.fetch_sub(1, Relaxed);
+            if alone { return; }
+            unsafe { SetThreadPriority(GetCurrentThread(), 0); }
+        }
     });
+}
+fn done(id: usize, win: usize, it: Read) {
+    let mut done = DONE.lock().unwrap();
+    done.retain(|d| d.0 == LATEST.load(Relaxed));
+    if LATEST.load(Relaxed) != id { return; }
+    done.push((id, it));
+    unsafe { PostMessageW(win as HWND, LOADED, 0, 0); }
 }
 
 /// The space bar is down. It repeats while it is held.
 pub fn show(h: HWND, path: &Path) {
-    if HELD.replace(true) || open() { return; }
+    if HELD.get().is_some() { return; }
+    HELD.set(Some(unsafe { GetMessageTime() } as u32));
+    if open() { close(); return; }
     unsafe {
-        let (root, desk) = (GetAncestor(h, GA_ROOT), ondesk::on());
+        let (root, desk) = (GetAncestor(h, GA_ROOT), ondesk::on() || crate::desk());
         drop_now();
         let (inst, class) = (GetModuleHandleW(ptr::null()), w(CLASS));
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, lpszClassName: class.as_ptr(), hCursor: LoadCursorW(0 as _, IDC_ARROW), ..std::mem::zeroed() });
         let spot = spot(desk);
         let screen = spot.filter(|_| desk).map_or_else(|| screen(root), |s| monitor(MonitorFromRect(&s, MONITOR_DEFAULTTONEAREST)));
-        let Ok(stage) = Stage::new(root, desk, screen.rcMonitor) else { return };
         let win = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | if desk { WS_EX_TOPMOST } else { 0 }, class.as_ptr(), w(if desk { "desktop" } else { "" }).as_ptr(), WS_POPUP, 0, 0, 0, 0, root, ptr::null_mut(), inst, ptr::null());
         if win.is_null() { return; }
+        // The file is read while the stage is being made.
+        ask(win, path.to_path_buf(), sizes(screen.rcWork, path));
+        let Ok(stage) = Stage::new(root, desk, screen.rcMonitor) else { DestroyWindow(win); return };
         let (m, a) = (screen.rcMonitor, screen.rcWork);
         let mut on = a;
         if !desk { GetWindowRect(root, &mut on); }
         let at = (((on.left + on.right) / 2 - m.left) as f32, ((on.top + on.bottom) / 2 - m.top) as f32);
-        LOOK.set(Some(Look { win, root, path: path.to_path_buf(), file: None, stage, lay: Lay::default(), at, spot, work: a, leaving: false, player: None, video: ptr::null_mut(), hot: None, down: None, from: (0, 0), drag: 0.0, keys: Keys::new() }));
-        ask(win, path.to_path_buf(), sizes(root));
+        LOOK.set(Some(Look { win, root, path: path.to_path_buf(), file: None, next: None, stage, lay: Lay::default(), at, spot, work: a, leaving: false, document: None, player: None, video: ptr::null_mut(), hot: None, down: None, from: (0, 0), drag: 0.0, keys: Keys::new() }));
+        PostMessageW(win, LOADED, 0, 0); // what came meanwhile found no card
         // The keyboard there is Explorer's: what it does is seen only by looking.
         if desk { SetTimer(win, DESK, 150, None); }
     }
 }
 /// Another file may be selected now.
 pub fn follow() {
+    if owns_focus(unsafe { GetForegroundWindow() }) { return; }
     if !open() { return; }
     let p = if ondesk::on() { if unsafe { ondesk::in_front() } { ondesk::picked() } else { None } } else { selected().2.into_iter().next() };
     let Some(p) = &p else { return close() };
     let new = LOOK.with_borrow_mut(|l| l.as_mut().filter(|l| l.path != *p).map(|l| {
         l.path = p.clone();
+        l.next = None;
+        unsafe { KillTimer(l.win, WAIT); }
         // Along a list it only goes up and down.
-        if let Some(old) = l.spot { l.spot = spot(ondesk::on()).map(|s| if ondesk::on() { s } else { RECT { left: old.left, right: old.right, ..s } }).or(l.spot); }
-        (l.win, l.root)
+        if let Some(old) = l.spot { l.spot = spot(ondesk::on()).map(|s| if ondesk::on() || crate::desk() { s } else { RECT { left: old.left, right: old.right, ..s } }).or(l.spot); }
+        (l.win, l.work)
     }));
-    if let Some((win, root)) = new { ask(win, p.clone(), unsafe { sizes(root) }); }
+    if let Some((win, work)) = new { ask(win, p.clone(), sizes(work, p)); }
 }
 pub fn close() {
     LATEST.fetch_add(1, Relaxed);
     let now = LOOK.with_borrow_mut(|l| {
         let Some(l) = l.as_mut() else { return false };
         if l.leaving { return false; }
-        l.leaving = true;
+        (l.leaving, l.next) = (true, None);
         l.quiet();
         let ms = if l.file.is_some() { l.stage.leave() } else { 0 };
         unsafe {
             KillTimer(l.win, DESK);
+            KillTimer(l.win, WAIT);
             ShowWindow(l.win, SW_HIDE);
             if ms > 0 { SetTimer(l.win, GONE, ms + 20, None); }
         }
@@ -209,7 +272,7 @@ unsafe fn monitor(m: HMONITOR) -> MONITORINFO {
 }
 /// Where the selected file is on the screen: in a list only as far as its name goes.
 fn spot(desk: bool) -> Option<RECT> {
-    if desk { return ondesk::spot(); }
+    if desk && ondesk::on() { return ondesk::spot(); }
     unsafe {
         let (list, _, paths) = selected();
         let i = usize::try_from(put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize)).ok()?;
@@ -237,8 +300,10 @@ fn beside(s: RECT, (w, h): (f32, f32), a: RECT, gap: f32, icon: bool) -> (f32, f
     (fit(x, w, a.left, a.right) + w / 2.0, fit(y, h, a.top, a.bottom) + h / 2.0)
 }
 /// Of a picture and of an icon.
-unsafe fn sizes(root: HWND) -> (i32, i32) {
-    let a = screen(root).rcWork;
+fn sizes(a: RECT, path: &Path) -> (i32, i32) {
+    if is_pic(path) || is_drawing(path) {
+        return ((a.right - a.left).max(a.bottom - a.top).clamp(360, 4096), ui::sc(96));
+    }
     (ui::sc(360).min((a.bottom - a.top) * 6 / 10), ui::sc(96))
 }
 fn lay((iw, ih): (f32, f32), (name_h, lines): (f32, usize), plays: bool, open_w: f32, wide: f32) -> Lay {
@@ -268,26 +333,81 @@ fn open_text(app: Option<&str>) -> String {
 }
 fn clock(s: f64) -> String { let s = s as u64; if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) } }
 
+/// Until something else is seen of music that plays: the knob a quarter of a pixel on, or the next second.
+fn pause(at: f64, long: f64, wide: f32) -> u32 {
+    if long <= 0.0 { return 100; }
+    let (step, second) = (long / (wide.max(1.0) as f64 * 4.0), 1.0 - at.fract());
+    ((step.min(second) * 1000.0) as u32 + 1).clamp(15, 250)
+}
+
 impl Look {
     fn quiet(&mut self) {
-        self.player = None;
+        self.document = None;
         unsafe {
             KillTimer(self.win, CLOCK);
-            if !self.video.is_null() { DestroyWindow(std::mem::replace(&mut self.video, ptr::null_mut())); }
+            let video = std::mem::replace(&mut self.video, ptr::null_mut());
+            if !video.is_null() {
+                // The player still shows on it: it closes the window when it is done, whatever becomes of this one.
+                ShowWindow(video, SW_HIDE);
+                SetWindowLongPtrW(video, GWLP_HWNDPARENT, 0);
+                if self.player.is_none() { DestroyWindow(video); }
+            }
+        }
+        self.player = None;
+    }
+    unsafe fn read(&mut self, it: Read) {
+        match (it, self.next.take()) {
+            (Read::Card(f), _) if f.more => { self.next = Some(f); SetTimer(self.win, WAIT, GRACE, None); }
+            (Read::Card(f), _) => self.take(f),
+            (Read::Later(it), Some(mut f)) => { f.fill(it); self.take(f); }
+            (Read::Later(it), None) => if let Some(f) = self.file.as_mut().filter(|f| f.more) {
+                f.fill(it);
+                if f.pic.is_some() { self.place(false); }
+            }
         }
     }
-    unsafe fn take(&mut self, mut f: Loaded) {
+    unsafe fn take(&mut self, f: Loaded) {
+        KillTimer(self.win, WAIT);
         self.quiet();
         self.keys = Keys::new();
+        let (first, plays) = (self.file.is_none(), f.media.is_some());
+        self.file = Some(f);
+        self.place(first);
+        // Once the card stands still: the arrows go past a file without a sound of it.
+        if plays { SetTimer(self.win, CLOCK, 220, None); }
+    }
+    /// The card as its file needs it, where that file is.
+    unsafe fn place(&mut self, first: bool) {
+        let Some(f) = self.file.as_mut() else { return };
         let k = self.stage.scale;
         let size = f.pic.as_ref().map_or((128.0, 128.0), |p| (p.w as f32 / k, p.h as f32 / k));
         let wide = if f.own { INFO } else { self.stage.name_width(&f.name).clamp(INFO, WIDE) };
         let name_h = self.stage.name_height(&f.name, wide);
         let open_w = self.stage.width(&open_text(f.app.as_deref())) + 22.0;
         self.lay = lay(size, (name_h, f.lines.len()), f.media.is_some(), open_w.min(300.0), wide);
-        self.stage.picture(f.pic.take());
-        let first = self.file.replace(f).is_none();
-        if let Some(s) = self.spot {
+        let doc = document::supported(&f.path) && preview::local_file(&f.path);
+        let large = doc || f.own && (is_pic(&f.path) || is_drawing(&f.path));
+        if large {
+            let a = self.work;
+            let mw = ((a.right - a.left) as f32 * 0.94 / k - 24.0).max(1.0);
+            let mh = ((a.bottom - a.top) as f32 * 0.94 / k - HEAD - 12.0).max(1.0);
+            let fit = (mw / size.0).min(mh / size.1).min(1.0);
+            let (w, h) = if doc { (mw, mh) } else { ((size.0 * fit).round(), (size.1 * fit).round()) };
+            let width = (w + 24.0).max(220.0).min(mw + 24.0);
+            let ow = open_w.min(width - 62.0);
+            self.lay = Lay {
+                all: rect(0.0, 0.0, width, HEAD + h + 12.0),
+                close: rect(10.0, 8.0, 24.0, 24.0),
+                open: rect(width - ow - 10.0, 8.0, ow, 24.0),
+                pic: rect((width - w) / 2.0, HEAD, w, h),
+                ..Lay::default()
+            };
+            self.at = (((a.left + a.right) / 2 - self.stage.origin.0) as f32,
+                       ((a.top + a.bottom) / 2 - self.stage.origin.1) as f32);
+        }
+        self.stage.picture(if doc { None } else { f.pic.take() });
+        self.keys.drawn = None;
+        if let Some(s) = self.spot.filter(|_| !large) {
             let (c, o) = (self.shape(), self.stage.origin);
             let at = beside(s, (c.w, c.h), self.work, ui::sc(6) as f32, s.bottom - s.top > ui::sc(40));
             self.at = (at.0 - o.0 as f32, at.1 - o.1 as f32);
@@ -303,8 +423,9 @@ impl Look {
         });
         self.stage.show(r, self.lay.all, first.then_some(from));
         self.arrange();
-        // Once the card stands still: the arrows go past a file without a sound of it.
-        if self.file.as_ref().is_some_and(|f| f.media.is_some()) { SetTimer(self.win, CLOCK, 220, None); }
+        if doc && self.document.is_none() {
+            self.document = document::Viewer::start(self.win, &self.path, self.lay.pic.scale(k));
+        }
     }
     /// In pixels of the stage.
     fn shape(&self) -> Rect {
@@ -321,7 +442,7 @@ impl Look {
     unsafe fn arrange(&self) {
         let (s, o) = (self.shape(), self.stage.origin);
         let (x, y) = (o.0 + s.x as i32, o.1 + s.y as i32);
-        SetWindowPos(self.win, if ondesk::on() { HWND_TOPMOST } else { HWND_TOP }, x, y, s.w as i32, s.h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(self.win, if ondesk::on() || crate::desk() { HWND_TOPMOST } else { HWND_TOP }, x, y, s.w as i32, s.h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         if !self.video.is_null() {
             let p = self.lay.pic.scale(self.stage.scale);
             SetWindowPos(self.video, ptr::null_mut(), x + p.x as i32, y + p.y as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -330,6 +451,8 @@ impl Look {
     unsafe fn start(&mut self) {
         let Some(f) = &self.file else { return };
         if f.media == Some(Media::Video) {
+            if f.more { return; } // its first picture says how large it is
+
             let p = self.lay.pic.scale(self.stage.scale);
             // A window of its own: Windows draws no video on glass. Clicks fall through it onto the card.
             self.video = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w("Static").as_ptr(), ptr::null(), WS_POPUP, 0, 0, p.w as i32, p.h as i32, self.win, ptr::null_mut(), GetModuleHandleW(ptr::null()), ptr::null());
@@ -338,8 +461,8 @@ impl Look {
             DwmSetWindowAttribute(self.video, 34, &none as *const _ as _, 4);
             self.arrange();
         }
-        self.player = Player::new(&f.path, self.video);
-        if self.player.is_none() { KillTimer(self.win, CLOCK); } else { SetTimer(self.win, CLOCK, 250, None); }
+        self.player = Some(Player::new(&f.path, self.video));
+        SetTimer(self.win, CLOCK, 30, None);
     }
     fn hit(&self, lp: LPARAM) -> Option<Part> {
         let k = self.stage.scale;
@@ -379,7 +502,13 @@ impl Look {
         let now = ((k.seen * wide * 4.0).round() as i32, (k.sign.at() * 100.0) as i32, (k.seen as f64 * long) as u64, long as u64, hot);
         let (sign, seen, on) = (k.sign.at(), k.seen, k.on);
         if k.drawn.replace(now) != Some(now) { self.stage.controls(&self.lay, sign, seen, long, hot); }
-        if self.player.is_some() { unsafe { SetTimer(self.win, CLOCK, if moves || held { 15 } else if on { 33 } else { 250 }, None); } }
+        if self.player.is_none() { return; }
+        let waits = !self.video.is_null() && unsafe { IsWindowVisible(self.video) } == 0;
+        unsafe {
+            if moves { winrust_common::frames::next(self.win, CLOCK); }
+            else if on || held || self.keys.said.is_some() || self.keys.aim.is_some() { SetTimer(self.win, CLOCK, if waits { 30 } else { pause(at, long, wide) }, None); }
+            else { KillTimer(self.win, CLOCK); } // nothing changes until it is clicked
+        }
     }
     /// Goes on from `part` of the whole.
     fn seek(&mut self, part: f64) {
@@ -392,17 +521,24 @@ impl Look {
 
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == LOADED {
-        let f = Box::from_raw(lp as *mut Loaded);
-        if LATEST.load(Relaxed) == wp { LOOK.with_borrow_mut(|l| if let Some(l) = l.as_mut().filter(|l| l.win == h && !l.leaving) { l.take(*f); }); }
+        LOOK.with(|l| {
+            let Ok(mut l) = l.try_borrow_mut() else { PostMessageW(h, LOADED, 0, 0); return };
+            let Some(l) = l.as_mut().filter(|l| l.win == h && !l.leaving) else { return };
+            let all = std::mem::take(&mut *DONE.lock().unwrap());
+            for (_, it) in all.into_iter().filter(|d| d.0 == LATEST.load(Relaxed)) { l.read(it); }
+        });
         return 0;
     }
     // Messages come in while the card is being changed too: those need nothing of it.
     let with = |f: &mut dyn FnMut(&mut Look)| LOOK.with(|l| if let Ok(mut l) = l.try_borrow_mut() { if let Some(l) = l.as_mut().filter(|l| l.win == h) { f(l); } });
     match m {
+        DISMISS_DOC => { release(); close(); return 0; }
         WM_TIMER => match wp {
             GONE => { KillTimer(h, GONE); drop_now(); }
             DESK => follow(),
+            WAIT => with(&mut |l| { KillTimer(h, WAIT); if let Some(f) = l.next.take() { l.take(f); } }),
             CLOCK => with(&mut |l| {
+                if l.player.as_ref().is_some_and(|p| p.failed()) { KillTimer(h, CLOCK); l.quiet(); return l.controls(); }
                 if l.player.is_none() { return l.start(); }
                 // the first picture is there: before that it would be black
                 if !l.video.is_null() && IsWindowVisible(l.video) == 0 && l.player.as_ref().is_some_and(|p| p.playing() && p.at() > 0.0) { ShowWindow(l.video, SW_SHOWNA); }
@@ -489,6 +625,11 @@ mod tests {
         }
     }
     #[test]
+    fn a_tap_leaves_the_card_and_a_long_press_takes_it_along() {
+        assert!(!goes(Way::Both, 0) && !goes(Way::Both, 120) && goes(Way::Both, LONG) && goes(Way::Both, 5000));
+        assert!(goes(Way::Hold, 10) && !goes(Way::Press, 5000));
+    }
+    #[test]
     fn the_card_stands_by_its_file() {
         let a = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
         let at = |l, t, h, icon| beside(RECT { left: l, top: t, right: l + 100, bottom: t + 20 }, (600.0, h), a, 6.0, icon);
@@ -497,6 +638,11 @@ mod tests {
         assert_eq!(at(300, 900, 260.0, false), (600.0, 764.0)); // over it
         assert_eq!(at(1700, 100, 260.0, false).0, 1620.0); // all of it is seen
         assert_eq!((at(300, 500, 800.0, false), at(1700, 500, 800.0, false).0), ((706.0, 510.0), 1394.0)); // no room but beside it
+    }
+    #[test]
+    fn it_is_painted_only_when_something_changes() {
+        assert_eq!((pause(0.0, 0.0, 400.0), pause(0.0, 160.0, 400.0), pause(0.0, 1.0, 400.0), pause(5.0, 36000.0, 400.0)), (100, 101, 15, 250));
+        assert!(pause(5.98, 1600.0, 400.0) < 25);
     }
     #[test]
     fn times() { assert_eq!((clock(65.4), clock(3661.0), clock(0.0)), ("1:05".into(), "1:01:01".into(), "0:00".into())); }

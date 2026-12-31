@@ -64,6 +64,9 @@ fn cpu_times() -> (u64, u64) {
 
 impl Sampler {
     pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
+        self.sample_requested(disks, disk_activity, true)
+    }
+    pub fn sample_requested(&mut self, disks: bool, disk_activity: bool, network: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -72,14 +75,14 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (rx, tx) = traffic();
+        let (rx, tx) = if network { traffic() } else { self.net = None; (0,0) };
         let now = Instant::now();
         let (mut down, mut up) = (0.0, 0.0);
         if let Some((r0, t0, at)) = self.net {
             let s = (now - at).as_secs_f64().max(0.001);
             (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
         }
-        self.net = Some((rx, tx, now));
+        self.net = network.then_some((rx, tx, now));
         let mut list = if disks { self::disks() } else { vec![] };
         if disk_activity && !list.is_empty() {
             self.activity(&mut list);

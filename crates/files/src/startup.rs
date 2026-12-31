@@ -19,6 +19,27 @@ pub(super) fn forward_file_window() -> bool {
     winrust_common::launch::executable_args(&exe, &refs)
 }
 
+/// Would the rights of an administrator be anything new?
+pub(super) fn may_ask_admin() -> bool { !winrust_common::proc::elevated() }
+
+/// Another window of ours with those rights, which Windows asks for. It is not handed back to the one without them.
+pub(super) fn open_as_admin(h: HWND, dir: &Path) {
+    let Ok(exe) = env::current_exe() else { return };
+    let args = admin_args(winrust_common::launch::mode(), &dir.to_string_lossy());
+    unsafe { ShellExecuteW(h, w("runas").as_ptr(), w(&exe.to_string_lossy()).as_ptr(), w(&args).as_ptr(), ptr::null(), SW_SHOWNORMAL) };
+}
+fn admin_args(mode: Option<&str>, dir: &str) -> String {
+    // A bar before the closing quote would take the quote's meaning away.
+    let bar = if dir.ends_with('\\') { "\\" } else { "" };
+    let mode = mode.map_or(String::new(), |m| format!("{m} "));
+    format!("{mode}\"{dir}{bar}\" --new-window {FORWARDED}")
+}
+#[test]
+fn an_administrator_gets_the_folder_and_a_window_of_their_own() {
+    assert_eq!(admin_args(Some("--files"), r"C:\Users\a b"), r#"--files "C:\Users\a b" --new-window --wr-session-child"#);
+    assert_eq!(admin_args(None, r"D:\"), r#""D:\\" --new-window --wr-session-child"#);
+}
+
 /// Command line -> (folder to open, file to select there). Understands `/select,"C:\a\b.txt"` (what browsers and other
 /// apps pass for "show in folder"), a plain folder, or a plain file path (its folder, file selected).
 pub(super) fn start_target() -> (PathBuf, Option<String>) {

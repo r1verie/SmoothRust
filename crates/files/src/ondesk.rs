@@ -27,7 +27,7 @@ thread_local! {
     static NEXT: Cell<Option<(WPARAM, LPARAM)>> = const { Cell::new(None) };
     static WARMING: Cell<bool> = const { Cell::new(false) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
-    static LATE: Cell<bool> = const { Cell::new(false) };
+    static LATE: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 /// Is this the process behind the desktop?
@@ -55,7 +55,7 @@ unsafe extern "system" fn message(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: us
     static ASKS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     if m == *ASKS.get_or_init(asks) {
         if BUSY.replace(true) {
-            if wp == 5 { LATE.set(true); return 0; } // the key was let go before the card was there
+            if wp == 5 { LATE.set(Some(lp as u32)); return 0; } // the key was let go before the card was there
             // A click elsewhere while the menu is open: it closes, and opens there.
             let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..std::mem::zeroed() };
             if WARMING.get() { NEXT.set(Some((wp, lp))); SetPropW(h, w("SmoothTaken").as_ptr(), 1 as _); } else if GetGUIThreadInfo(windows_sys::Win32::System::Threading::GetCurrentThreadId(), &mut g) != 0 && g.flags & GUI_INMENUMODE != 0 {
@@ -70,8 +70,8 @@ unsafe extern "system" fn message(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: us
             if !GetPropW(h, w("SmoothGivenUp").as_ptr()).is_null() { break; }
             SetPropW(h, w("SmoothTaken").as_ptr(), (p as u32 as usize + 1) as _);
             let at = POINT { x: p as u16 as i16 as i32, y: (p >> 16) as u16 as i16 as i32 };
-            match what { 0 => prepare(h), 1 => menu(h, Some(at)), 2 => menu(h, None), 3 => paste_here(h, &dir()), 4 => { LATE.set(false); look::key_up(); if let Some(p) = picked() { look::show(h, &p); } } 5 => look::key_up(), _ => {} }
-            if LATE.take() { look::key_up(); }
+            match what { 0 => prepare(h), 1 => menu(h, Some(at)), 2 => menu(h, None), 3 => paste_here(h, &dir()), 4 => { LATE.set(None); look::release(); if let Some(p) = picked() { look::show(h, &p); } } 5 => look::let_go(p as u32), 6 => { look::release(); look::close(); }, _ => {} }
+            if let Some(held) = LATE.take() { look::let_go(held); }
             now = NEXT.take();
             if now.is_none() && READY.with_borrow(Option::is_none) {
                 prepare(h);
@@ -189,6 +189,67 @@ unsafe fn path_of(s: &IShellItem) -> Option<PathBuf> {
     let path = p.to_string().ok().map(PathBuf::from);
     CoTaskMemFree(Some(p.0 as *const _));
     path
+}
+
+/// Run on the installation worker while Explorer still owns the desktop.
+pub fn capture_windows_layout() -> bool {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let captured = match capture_view() {
+            Ok(captured) => captured,
+            Err(error) => { eprintln!("Desktop layout capture: {error}"); false }
+        };
+        if init.is_ok() { CoUninitialize(); }
+        captured
+    }
+}
+
+unsafe fn capture_view() -> windows::core::Result<bool> {
+    let d = desk_view()?;
+    let (mut mode, mut size, mut spacing) = (FVM_ICON, 0, Point::default());
+    d.view.GetViewModeAndIconSize(&mut mode, &mut size)?;
+    d.view.GetSpacing(&mut spacing)?;
+    let (cx, cy) = (spacing.x, spacing.y);
+    if !(8..=512).contains(&size) || cx < size || cy < size || cx > 2048 || cy > 2048 { return Ok(false); }
+    let mut positions = String::new();
+    let user_desktop = dir();
+    for i in 0..d.view.ItemCount(SVGIO_ALLVIEW)? {
+        let Ok(item) = d.view.GetItem::<IShellItem>(i) else { continue; };
+        let name = if let Some(path) = path_of(&item) {
+            if path.parent().is_some_and(|p| p == user_desktop) {
+                let Some(file_name) = path.file_name() else { continue; };
+                crate::exact::show_name(file_name)
+            } else {
+                crate::exact::show_name(path.as_os_str())
+            }
+        } else {
+            let Ok(raw) = item.GetDisplayName(windows::Win32::UI::Shell::SIGDN_DESKTOPABSOLUTEPARSING) else { continue; };
+            let name = raw.to_string();
+            CoTaskMemFree(Some(raw.0.cast()));
+            let Ok(name) = name else { continue; };
+            if name.eq_ignore_ascii_case("::{645FF040-5081-101B-9F08-00AA002F954E}") {
+                crate::BIN.to_string()
+            } else {
+                name
+            }
+        };
+        let Ok(id) = d.view.Item(i) else { continue };
+        let pos = d.view.GetItemPosition(id);
+        CoTaskMemFree(Some(id as *const _));
+        if let Ok(p) = pos {
+            let mut point = POINT { x: p.x, y: p.y };
+            if ClientToScreen(d.list, &mut point) != 0 {
+                positions.push_str(&format!("{}\t{}\t{name}\n", point.x, point.y));
+            }
+        }
+    }
+    if positions.is_empty() { return Ok(false); }
+    let file = desk::pos_file();
+    if let Some(dir) = file.parent() { fs::create_dir_all(dir)?; }
+    fs::write(file.with_file_name("windows-grid.txt"), format!("{size} {cx} {cy}"))?;
+    fs::write(file.with_file_name("windows-screen-positions.txt"), positions)?;
+    Ok(true)
 }
 
 /// The selected file, if it is one.

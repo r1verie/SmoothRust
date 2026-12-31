@@ -298,6 +298,8 @@ fn opened(h: HWND, o: Opened) {
                 locked::ask(h, dir, o.request);
             } else if trail {
                 ST.with_borrow_mut(|st| st.hist.skip(&dir, &st.dir));
+            } else if err == Some(ERROR_ACCESS_DENIED) && startup::may_ask_admin() {
+                no_access(h, &dir);
             } else { // the user asked for this folder: a click that does nothing says less than the reason
                 warn(h, &not_opened_text(&dir, &err.map_or_else(String::new, |e| std::io::Error::from_raw_os_error(e).to_string())));
             }
@@ -305,6 +307,18 @@ fn opened(h: HWND, o: Opened) {
         }
     }
     then_of(o.request)();
+}
+
+const ERROR_ACCESS_DENIED: i32 = 5;
+
+/// A folder of another user or of Windows: an administrator may be let in, in a window of their own.
+fn no_access(h: HWND, dir: &Path) {
+    let heading = not_opened_text(dir, "");
+    let line = t!("У вас нет доступа к этой папке. Администратор может её открыть.", "You don't have access to this folder. An administrator may be able to open it.", ar: "ليس لديك حق الوصول إلى هذا المجلد. قد يتمكن المسؤول من فتحه.", ja: "このフォルダーへのアクセス許可がありません。管理者なら開ける場合があります。", pt: "Você não tem acesso a esta pasta. Um administrador talvez possa abri-la.", zh: "你没有访问此文件夹的权限。管理员也许可以打开它。", es: "No tienes acceso a esta carpeta. Es posible que un administrador pueda abrirla.", de: "Sie haben keinen Zugriff auf diesen Ordner. Ein Administrator kann ihn möglicherweise öffnen.", fr: "Vous n'avez pas accès à ce dossier. Un administrateur peut peut-être l'ouvrir.", tr: "Bu klasöre erişiminiz yok. Bir yönetici açabilir.", tw: "您沒有此資料夾的存取權限。系統管理員也許可以開啟它。", uk: "У вас немає доступу до цієї папки. Адміністратор може її відкрити.", pl: "Nie masz dostępu do tego folderu. Administrator może go otworzyć.");
+    let open = t!("Открыть от имени администратора", "Open as administrator", ar: "فتح كمسؤول", ja: "管理者として開く", pt: "Abrir como administrador", zh: "以管理员身份打开", es: "Abrir como administrador", de: "Als Administrator öffnen", fr: "Ouvrir en tant qu'administrateur", tr: "Yönetici olarak aç", tw: "以系統管理員身分開啟", uk: "Відкрити від імені адміністратора", pl: "Otwórz jako administrator");
+    let cancel = ask_box::cancel_label();
+    let ask = ask_box::Ask { title: "Smooth Desktop", heading: &heading, lines: &[line.to_string()], check: None, buttons: &[open, cancel], first: 0 };
+    if ask_box::show(h, &ask).0 == Some(0) { startup::open_as_admin(h, dir); }
 }
 
 #[test]

@@ -5,26 +5,54 @@
 use super::{GpuSeries, GpuState};
 use crate::{gpu, hw, perf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Duration;
 
 /// Готовые адаптеры и счётчики (`None` — PDH не поднялся).
 pub(super) enum WarmInit {
     Perf(Option<perf::Perf>),
     Gpus(Vec<GpuState>),
+    /// The level of Direct3D of each adapter: the driver has to be loaded for it, so it comes last.
+    Levels(Vec<((u32, i32), String)>),
 }
 
-/// `counting`: the counters have begun to count. They come first, every page needs them.
-pub(super) fn start(counting: impl FnOnce() + Send + 'static) -> Receiver<WarmInit> {
+/// Right after signing in the video driver may not be there yet.
+const AGAIN: Duration = Duration::from_secs(2);
+const TIMES: usize = 15;
+
+/// `counting`: the counters have begun to count. `arrived`: something else is there to be shown.
+/// The counters and the list of adapters do not wait for each other: a page of its own hangs on each.
+pub(super) fn start(counting: impl FnOnce() + Send + 'static, arrived: impl Fn() + Send + 'static) -> Receiver<WarmInit> {
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(WarmInit::Perf(perf::Perf::new()));
+    let sent = tx.clone();
+    let counters = std::thread::spawn(move || {
+        let _ = sent.send(WarmInit::Perf(perf::Perf::new()));
         counting();
+    });
+    std::thread::spawn(move || {
         let mut adapters = gpu::adapters();
+        for _ in 0..TIMES {
+            if !adapters.is_empty() {
+                break;
+            }
+            std::thread::sleep(AGAIN);
+            adapters = gpu::adapters();
+        }
+        let cards: Vec<_> = adapters.iter().map(|a| a.luid).collect();
         adapters.extend(gpu::npus(&adapters)); // after the video cards, whose numbers stay as they are
         let gpus = adapters
             .into_iter()
             .map(|a| GpuState { reg: hw::gpu_registry(&a.name, a.npu), adapter: a, util: 0.0, ded_used: 0, shr_used: 0, temp: None, series: GpuSeries::default() })
             .collect();
-        let _ = tx.send(WarmInit::Gpus(gpus));
+        if tx.send(WarmInit::Gpus(gpus)).is_err() {
+            return;
+        }
+        arrived();
+        // No thread can start while the driver is loaded: first the numbers, which take two readings.
+        let _ = counters.join();
+        std::thread::sleep(Duration::from_millis(if cfg!(test) { 0 } else { 1200 }));
+        if tx.send(WarmInit::Levels(gpu::levels(&cards))).is_ok() {
+            arrived();
+        }
     });
     rx
 }

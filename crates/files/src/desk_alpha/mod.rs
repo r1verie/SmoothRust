@@ -52,7 +52,7 @@ struct CachedLabel { gp: *mut GpBitmap, w: i32, h: i32, text_h: i32, pad: i32, u
 impl Drop for CachedLabel { fn drop(&mut self) { if !self.gp.is_null() { unsafe { GdipDisposeImage(self.gp as *mut GpImage); } } } }
 
 #[derive(Clone)]
-struct ItemLayout { idx: usize, name: String, sys_idx: i32, link: bool, thumb_path: Option<PathBuf>, cx: i32, iy: i32, lbl_top: i32, max_lbl_w: i32, tile: RECT, sel: bool, drop_lit: bool, clip: u8 }
+struct ItemLayout { idx: usize, name: String, sys_idx: i32, link: bool, thumb_path: Option<PathBuf>, cx: i32, iy: i32, lbl_top: i32, max_lbl_w: i32, lines: u8, tile: RECT, sel: bool, drop_lit: bool, clip: u8 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DragGhostIcon {
@@ -114,12 +114,17 @@ fn rect_union(a: RECT, b: RECT) -> RECT {
     if rect_empty(a) { b } else if rect_empty(b) { a } else { RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) } }
 }
 
-fn label_lines(selected: bool) -> u8 { if selected { u8::MAX } else { 2 } }
+fn label_lines(_selected: bool) -> u8 { 2 }
+
+fn tile_width(icon: i32, cell: i32) -> i32 {
+    // At custom sizes below Small the label still has a full column.
+    if icon < crate::ui::sc(32) { return (cell - crate::ui::sc(2)).max(icon); }
+    let max_w = (icon + (icon * 11) / 10).max(icon + 34);
+    (cell - 4).min(max_w).max(icon + 26)
+}
 /// Square-proportioned Win11 tile rect hugging the icon and actual wrapped label height.
 pub fn compute_tile_rect(cx: i32, iy: i32, icon_px: i32, cell_w: i32, text_h: i32, pad_top: i32, gap: i32, pad_bot: i32, cw: i32, ch: i32) -> (RECT, i32, i32) {
-    let max_w = (icon_px + (icon_px * 11) / 10).max(icon_px + 34);
-    let min_w = icon_px + 26;
-    let tile_w = (cell_w - 10).min(max_w).max(min_w).min(cell_w.max(min_w));
+    let tile_w = tile_width(icon_px, cell_w);
     let half_w = tile_w / 2;
     let lbl_top = iy + icon_px + gap;
     let tile_top = (iy - pad_top).max(1);
@@ -163,8 +168,10 @@ pub fn composite_white_over_shadow(text_alpha: &[u8], w: usize, h: usize, dx: us
         for x in 0..w {
             let ta = text_alpha[row + x] as u32;
             let ba = if y >= dy && x >= dx { blur[(y - dy) * w + x - dx] as u32 } else { 0 };
-            let sa = ((ba * 384) >> 8).min(160); // about 1.5x: visible shadow, without darkening the edge of the glyph
-            let out_a = ta + ((sa * (255 - ta) + 127) / 255);
+            // Keep the glyph crisp bright white and suppress shadow darkening directly under opaque strokes.
+            let sa = ((ba * 425) >> 8).min(200);
+            let sa = if ta > 96 { sa * (255 - ta) / 160 } else { sa };
+            let out_a = (ta + ((sa * (255 - ta) + 127) / 255)).max(ta);
             out[row + x] = (out_a << 24) | (ta << 16) | (ta << 8) | ta;
         }
     }
@@ -325,11 +332,12 @@ mod tests {
     }
 
     #[test]
-    fn selection_fits_the_whole_wrapped_label() {
+    fn selection_keeps_the_same_wrapping() {
         let measure = |s: &str| s.chars().count() as i32 * 10;
         let wrap = |sel| wrap_label("abcdefghijklmnopqrstuvwx", 50, label_lines(sel) as usize, &measure);
         assert_eq!(wrap(false).len(), 2);
-        assert_eq!(wrap(true).concat(), "abcdefghijklmnopqrstuvwx");
+        assert_eq!(wrap(true), wrap(false));
+        assert!(wrap(true).last().unwrap().ends_with('…'));
         let h = 19 * wrap(true).len() as i32;
         let (tile, _, top) = compute_tile_rect(70, 10, 50, 138, h, 6, 5, 6, 1920, 1080);
         assert_eq!(tile.bottom, top + h + 6);
@@ -347,7 +355,7 @@ mod tests {
     fn render_snapshot_shares_items_until_they_are_edited() {
         let item = |idx: usize| ItemLayout {
             idx, name: format!("Item {idx}"), sys_idx: 0, link: false, thumb_path: Some(PathBuf::from(format!(r"C:\Users\Public\Desktop\Item {idx}.png"))),
-            cx: 0, iy: 0, lbl_top: 0, max_lbl_w: 0, tile: RECT { left: 0, top: 0, right: 10, bottom: 10 }, sel: false, drop_lit: false, clip: 0,
+            cx: 0, iy: 0, lbl_top: 0, max_lbl_w: 0, lines: 2, tile: RECT { left: 0, top: 0, right: 10, bottom: 10 }, sel: false, drop_lit: false, clip: 0,
         };
         let mut s = DeskState { items: Rc::new(vec![item(0), item(1)]), ..Default::default() };
         // a render snapshot is the same list, not a copy of every name and path
@@ -550,7 +558,7 @@ mod tests {
             STATE.with_borrow_mut(|s| {
                 s.icon_px = 48;
                 s.items = Rc::new(vec![ItemLayout {
-                    idx: 0, name: "App".into(), sys_idx: 0, link: false, thumb_path: None, cx, iy, lbl_top: iy + 53, max_lbl_w: 68,
+                    idx: 0, name: "App".into(), sys_idx: 0, link: false, thumb_path: None, cx, iy, lbl_top: iy + 53, max_lbl_w: 68, lines: 2,
                     tile, sel: false, drop_lit: false, clip: 0,
                 }]);
             });

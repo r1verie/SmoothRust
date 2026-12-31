@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Edge, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -37,7 +37,39 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        st.cfg.general.show_seconds = has("seconds");
+        if let Some(format) = val("clock") {
+            st.cfg.general.clock_format = smooth_core::bar_clock::pattern(format).into();
+            st.drafts.insert(Field::ClockFormat, TextBox::new(&st.cfg.general.clock_format));
+        }
+        if let (Some(b), Some(n)) = (&mut st.battery, val("battery").and_then(|v| v.parse().ok())) {
+            (b.percent, b.plugged) = (n, has("plugged"));
+        }
+        if let Some(t) = val("find") {
+            st.drafts.insert(Field::Find, TextBox::new(t));
+        }
+        st.cfg.bar.locked = has("locked");
+        st.cfg.bar.same_height = has("even");
+        if let Some(e) = [("left", Edge::Left), ("right", Edge::Right), ("top", Edge::Top)].iter().find(|e| has(e.0)) {
+            st.cfg.bar.edge = e.1;
+        }
+        if has("apart") {
+            use smooth_core::config::Stand;
+            for (i, to) in [(Island::Status, Stand::End), (Island::ShowDesktop, Stand::Row), (Island::Memory, Stand::Start), (Island::Disk, Stand::Start)] {
+                st.cfg.bar.set_stand(i, to);
+            }
+        }
+        if let Some(v) = args.iter().find_map(|a| a.strip_prefix("corners=")?.parse::<f32>().ok()) {
+            st.cfg.look.corners = v;
+        }
+        smooth_compose::painter::set_corners(st.cfg.look.corners / 100.0);
+        st.cfg.bar.battery = if has("ring") { smooth_core::config::BatteryLook::Ring } else if has("rounded") { smooth_core::config::BatteryLook::Rounded } else { Default::default() };
         let name = args.first().map_or("bar", |s| s.as_str());
+        if name=="snip" {
+            let (w,h)=((368.*scale).round() as u32,(76.*scale).round() as u32);
+            let bgra=gfx.offscreen(w,h,scale,|p|crate::snip::draw(p,&st.pal,None,0.,if has("hover") { 1 } else { 0 }))?;
+            return os::image::save_png(std::path::Path::new(args.get(1).map_or("out.png",String::as_str)),&Pixels{w,h,bgra});
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -85,6 +117,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "clock" => {
+            st.now += 35;
+            What::Island(Island::Status)
+        }
         "home" => What::Home,
         "home-exact" => {
             (st.timer, st.timer_exact) = (None, true);
@@ -100,6 +136,34 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-folders" | "start-folder" | "start-rename" | "start-group" | "start-insert" => {
+            use smooth_core::start::{Drag, Tile, Zone};
+            let mut pins = st.start_pins();
+            let app = |i: usize| Tile::App(st.taskbar_pins[i].clone());
+            pins.group(&app(1), &app(0), "Work");
+            if name != "start-insert" && name != "start-group" {
+                pins.group(&app(2), &Tile::Folder(1), "Work");
+            }
+            st.cfg.bar.start_pins = Some(pins);
+            match name {
+                "start-folder" | "start-rename" => {
+                    st.start_folder = Some(1);
+                    if name == "start-rename" {
+                        st.field = Some(Field::FolderName);
+                        st.drafts.insert(Field::FolderName, TextBox::new("Work"));
+                    }
+                    return Some(vec![What::StartFolder(1)]);
+                }
+                "start-group" | "start-insert" => {
+                    let mut d = Drag::new(&st.start_pins(), None, &Tile::App(st.taskbar_pins[4].clone()))?;
+                    d.aim(Some(if name == "start-group" { Zone::Over(1) } else { Zone::Between(1) }), false);
+                    d.arm();
+                    st.pin_drag = Some(d);
+                }
+                _ => {}
+            }
+            What::Start
+        }
         "find" => {
             st.field = Some(Field::Search);
             What::Find
@@ -171,6 +235,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "quick-display" => { st.screens.clear(); What::Quick(Quick::Main) },
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
@@ -221,6 +286,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "gpu" => What::Widget(Island::Gpu),
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-bar" => What::Menu(Menu::Bar),
+        "menu-bluetooth" => What::Menu(Menu::Bluetooth("Headphones".into())),
         "find-tool" => {
             st.drafts.insert(Field::Search, TextBox::new("disk management"));
             st.field = Some(Field::Search);
@@ -236,6 +302,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
+            Some(("settings", "permanent")) => {
+                st.permanent = crate::state::Permanent { on: true, ..Default::default() };
+                What::Settings(Page::General)
+            }
+            Some(("menu", "permanent")) => {
+                st.permanent = crate::state::Permanent { on: true, active: true, ..Default::default() };
+                What::Menu(Menu::Bar)
+            }
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
@@ -415,6 +489,8 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+    // The painter makes corners less round by itself.
+    let radius = radius / smooth_compose::painter::corners().max(0.01);
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 2.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.011 } else { 0.005 }));
@@ -463,6 +539,14 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 if let Some(c) = o.caret {
                     p.fill(c, 0.8, st.pal.accent);
                 }
+                if let Some(d) = &st.pin_drag {
+                    for (i, t) in d.tiles.iter().enumerate().filter(|(i, _)| *i != d.from) {
+                        p.inner(o.pin_cells[d.position(i)], |p| {
+                            let ui = Ui::new(p, st, ctx);
+                            views::start::paint_tile(&ui, ui.p.area(), t, d.preview(i));
+                        });
+                    }
+                }
             });
             p.unclip();
         }
@@ -473,6 +557,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
+        // The whole length of the bar, and what is next to it.
+        None if st.cfg.bar.edge.upright() => (430.0, 1080.0),
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -489,7 +575,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    let r = r.offset(if st.cfg.bar.edge == Edge::Right { w - ctx.w } else { 0.0 }, if st.cfg.bar.edge == Edge::Bottom { h - ctx.h } else { 0.0 });
                     let what = What::Island(i);
                     glass(p, st, r, views::radius(&what, r));
                     view(p, st, ctx, &what, r);
@@ -614,7 +700,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery, audio: true };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
@@ -627,6 +713,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         blocked: false,
         failed: Some("Harbour Guest".into()),
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
+        ..Default::default()
     };
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
@@ -656,7 +743,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         body: body.into(),
         at: utc - ago,
         face: None,
-        link: None,
+        click: None,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

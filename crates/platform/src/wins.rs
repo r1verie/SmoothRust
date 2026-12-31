@@ -369,6 +369,100 @@ pub fn resize(h: isize, up: bool) {
         }
     }
 }
+/// The half (or quarter) of the screen a window fills: left or right, and all of its height, the upper or the lower part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    right: bool,
+    part: Option<bool>, // true: the lower
+}
+fn place_rect(w: RECT, p: Place) -> RECT {
+    let (x, y) = ((w.left + w.right) / 2, (w.top + w.bottom) / 2);
+    let (left, right) = if p.right { (x, w.right) } else { (w.left, x) };
+    let (top, bottom) = match p.part {
+        None => (w.top, w.bottom),
+        Some(false) => (w.top, y),
+        Some(true) => (y, w.bottom),
+    };
+    RECT { left, top, right, bottom }
+}
+fn place_of(w: RECT, r: RECT) -> Option<Place> {
+    let near = |a: RECT| [(a.left, r.left), (a.top, r.top), (a.right, r.right), (a.bottom, r.bottom)].iter().all(|(a, b)| (a - b).abs() <= 8);
+    [false, true].into_iter().flat_map(|right| [None, Some(false), Some(true)].map(|part| Place { right, part })).find(|p| near(place_rect(w, *p)))
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Move {
+    To(Place),
+    Back,
+    /// As without halves: larger, smaller, away.
+    Size(bool),
+}
+/// `dir`: -1 left, 1 right, 0 with `up` or down.
+fn step(now: Option<Place>, dir: i32, up: bool) -> Move {
+    match (now, dir) {
+        (Some(p), 0) => match (p.part, up) {
+            (None, _) => Move::To(Place { part: Some(!up), ..p }),
+            (Some(true), true) | (Some(false), false) => Move::To(Place { part: None, ..p }),
+            (Some(_), _) => Move::Size(up),
+        },
+        (Some(p), d) if p.right == (d < 0) && p.part.is_none() => Move::Back,
+        (Some(p), d) => Move::To(Place { right: d > 0, ..p }),
+        (None, 0) => Move::Size(up),
+        (None, d) => Move::To(Place { right: d > 0, part: None }),
+    }
+}
+/// Win and an arrow, when there is no Explorer to do it: halves and quarters of the screen, and back again.
+pub fn snap(h: isize, dir: i32, up: bool) {
+    // Where windows were before they were put into a half.
+    static BEFORE: std::sync::Mutex<Vec<(isize, RECT)>> = std::sync::Mutex::new(vec![]);
+    unsafe {
+        let w = hwnd(h);
+        if !IsWindow(Some(w)).as_bool() || GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0 || matches!(class(w).as_str(), "Progman" | "WorkerW") {
+            return;
+        }
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let (mut r, mut seen) = (RECT::default(), RECT::default());
+        if !GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() || GetWindowRect(w, &mut r).is_err() {
+            return;
+        }
+        // Around what is seen of a window there is a border nobody sees.
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            seen = r;
+        }
+        let zoomed = IsZoomed(w).as_bool();
+        let now = if zoomed { None } else { place_of(m.rcWork, seen) };
+        let mut before = BEFORE.lock().unwrap();
+        before.retain(|b| IsWindow(Some(hwnd(b.0))).as_bool());
+        let put = |r: RECT| {
+            let _ = SetWindowPos(w, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        };
+        match step(now, dir, up) {
+            Move::Size(up) => {
+                drop(before);
+                resize(h, up)
+            }
+            Move::Back => {
+                if let Some(i) = before.iter().position(|b| b.0 == h) {
+                    put(before.remove(i).1);
+                }
+            }
+            Move::To(p) => {
+                if zoomed {
+                    let _ = ShowWindow(w, SW_RESTORE);
+                    let _ = GetWindowRect(w, &mut r);
+                    if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+                        seen = r;
+                    }
+                }
+                if now.is_none() {
+                    before.retain(|b| b.0 != h);
+                    before.push((h, r));
+                }
+                let to = place_rect(m.rcWork, p);
+                put(RECT { left: to.left - (seen.left - r.left), top: to.top - (seen.top - r.top), right: to.right + (r.right - seen.right), bottom: to.bottom + (r.bottom - seen.bottom) });
+            }
+        }
+    }
+}
 pub fn close(h: isize) {
     unsafe {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
@@ -440,8 +534,105 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
 }
 
+/// Is this window part of a screenshot or snipping overlay (which should not dismiss Start/Settings)?
+pub fn is_screenshot_tool(h: isize) -> bool {
+    if h == 0 {
+        return false;
+    }
+    let w = hwnd(h);
+    let cls = class(w).to_lowercase();
+    if cls.contains("screenclipping") || cls.contains("snipper") || cls.contains("screensketch") {
+        return true;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(w, Some(&mut pid)) };
+    if pid != 0 {
+        let path = crate::util::process_path(pid).unwrap_or_default().to_lowercase();
+        let name = path.rsplit('\\').next().unwrap_or(&path);
+        if matches!(
+            name,
+            "screenclippinghost.exe"
+                | "snippingtool.exe"
+                | "capturepicker.exe"
+                | "sharex.exe"
+                | "greenshot.exe"
+                | "lightshot.exe"
+                | "flameshot.exe"
+                | "pixpin.exe"
+                | "snipaste.exe"
+        ) {
+            return true;
+        }
+    }
+    // Ours: see `snip` in the shell.
+    if cls == "static" && title(h) == "Smooth Screenshot" {
+        return true;
+    }
+    if cls == "applicationframewindow" {
+        let t = title(h).to_lowercase();
+        if t.contains("snipping") || t.contains("wycinanie") || t.contains("wycinek") {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when a screenshot hotkey (PrintScreen or Win+Shift+S) was just triggered or a snipping overlay is foreground.
+pub fn screenshot_in_progress() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN, VK_SHIFT, VK_SNAPSHOT};
+    if crate::keys::snip_coming() {
+        return true;
+    }
+    if is_screenshot_tool(foreground()) {
+        return true;
+    }
+    unsafe {
+        if GetAsyncKeyState(VK_SNAPSHOT.0 as i32) < 0 {
+            return true;
+        }
+        let win = GetAsyncKeyState(VK_LWIN.0 as i32) < 0 || GetAsyncKeyState(VK_RWIN.0 as i32) < 0;
+        let shift = GetAsyncKeyState(VK_SHIFT.0 as i32) < 0;
+        let s = GetAsyncKeyState(b'S' as i32) < 0;
+        win && shift && s
+    }
+}
+
+/// Is there a window of another program over this one, in a place they share? What lets clicks through does not count.
+/// True as well if it is no longer among those that stay on top.
+pub fn under_another(h: isize) -> bool {
+    unsafe {
+        let me = hwnd(h);
+        if !WINDOW_EX_STYLE(GetWindowLongW(me, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST) {
+            return true;
+        }
+        let mut r = RECT::default();
+        let _ = GetWindowRect(me, &mut r);
+        let mut above = GetWindow(me, GW_HWNDPREV);
+        // Never for ever, though the order changes while it is walked through.
+        for _ in 0..500 {
+            let Ok(w) = above else { return false };
+            let (mut pid, mut q, mut both) = (0, RECT::default(), RECT::default());
+            GetWindowThreadProcessId(w, Some(&mut pid));
+            if pid != GetCurrentProcessId()
+                && IsWindowVisible(w).as_bool()
+                && !click_through(WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32))
+                && GetWindowRect(w, &mut q).is_ok()
+                && IntersectRect(&mut both, &r, &q).as_bool()
+                && !cloaked(w)
+            {
+                return true;
+            }
+            above = GetWindow(w, GW_HWNDPREV);
+        }
+        false
+    }
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
+    if is_screenshot_tool(h) {
+        return None;
+    }
     unsafe {
         let w = hwnd(h);
         if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) {
@@ -571,6 +762,8 @@ pub fn hide_bubble(h: isize) {
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
+    /// This window is on its way out of sight.
+    Minimised(isize),
     /// Another process took the foreground.
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
@@ -604,6 +797,7 @@ pub fn watch(post: Post<Change>) {
                 follow(h);
                 Change::Foreground
             }
+            EVENT_SYSTEM_MINIMIZESTART => Change::Minimised(id(h)),
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
             EVENT_OBJECT_LOCATIONCHANGE => {
@@ -714,6 +908,22 @@ mod tests {
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
         }
+    }
+    #[test]
+    fn arrows_put_windows_into_halves_and_back() {
+        let w = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let (left, right) = (Place { right: false, part: None }, Place { right: true, part: None });
+        assert_eq!(step(None, -1, false), Move::To(left));
+        assert_eq!(step(Some(left), 1, false), Move::Back);
+        assert_eq!(step(Some(left), -1, false), Move::To(left));
+        assert_eq!(step(Some(right), 0, true), Move::To(Place { right: true, part: Some(false) }));
+        assert_eq!(step(Some(Place { right: true, part: Some(false) }), 0, false), Move::To(right));
+        assert_eq!(step(Some(Place { right: true, part: Some(false) }), 0, true), Move::Size(true));
+        assert_eq!(step(None, 0, false), Move::Size(false));
+        for p in [left, right, Place { right: true, part: Some(true) }] {
+            assert_eq!(place_of(w, place_rect(w, p)), Some(p));
+        }
+        assert_eq!((place_of(w, w), place_of(w, RECT { left: 100, ..w })), (None, None));
     }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {

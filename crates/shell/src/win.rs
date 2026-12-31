@@ -56,6 +56,8 @@ pub enum Ev {
     Visible(bool),
     Power,
     Explorer,
+    /// A drive with this letter was connected.
+    Drive(char),
     /// Explorer reported that appbar positions changed (`ABN_POSCHANGED`).
     Strip,
     /// The session ends; keep what must be kept.
@@ -274,6 +276,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 _ => push(Ev::Power),
             },
+            // Explorer would say so, where there is one.
+            WM_DEVICECHANGE if smooth_platform::shell::active() => {
+                if let Some(d) = smooth_platform::shell::new_drive(w, l) {
+                    push(Ev::Drive(d));
+                }
+                return LRESULT(1);
+            }
             WM_WTSSESSION_CHANGE => match w.0 as u32 {
                 WTS_SESSION_LOCK => push(Ev::Visible(false)),
                 WTS_SESSION_UNLOCK => push(Ev::Visible(true)),
@@ -311,10 +320,117 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
 
+const FROST: PCWSTR = w!("SmoothPanelFrost");
+/// `x, y, w, h`
+pub fn place_of(h: isize) -> Option<(i32, i32, i32, i32)> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd(h), &mut r) }.ok()?;
+    Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
+
+/// How long one frame of the screen takes.
+pub fn frame_time() -> std::time::Duration {
+    use windows::Win32::{Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO}, System::Performance::QueryPerformanceFrequency};
+    let mut t = DWM_TIMING_INFO { cbSize: size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    let mut per = 0i64;
+    let ok = unsafe { DwmGetCompositionTimingInfo(HWND::default(), &mut t).is_ok() && QueryPerformanceFrequency(&mut per).is_ok() };
+    let s = if ok && per > 0 { let one = t.qpcRefreshPeriod; one as f64 / per as f64 } else { 1.0 / 60.0 };
+    std::time::Duration::from_secs_f64(s.clamp(0.002, 0.034))
+}
+
+pub struct Frost(pub isize, std::cell::Cell<[i32; 3]>);
+
+// Test pixel centres against the same circular arc as the composition mask.
+// Each strip is reflected exactly, including odd window sizes.
+fn corner_cut(radius: i32, y: i32) -> i32 {
+    let r = radius as f64;
+    let dy = r - y as f64 - 0.5;
+    (r - ((r-0.5).powi(2) - dy*dy).max(0.).sqrt()).round() as i32
+}
+
+#[test]
+fn frost_arc_matches_pixel_centres() {
+    for r in [10, 17, 23, 25, 27, 38, 51] {
+        for y in 0..r {
+            for x in 0..r {
+                let d = ((r-x) as f64 - 0.5).hypot((r-y) as f64 - 0.5);
+                assert_eq!(x >= corner_cut(r, y), d <= r as f64 - 0.5);
+            }
+        }
+    }
+}
+impl Drop for Frost {
+    fn drop(&mut self) { destroy(self.0); }
+}
+impl Frost {
+    pub fn new(show: isize, [x,y,w,h,r]: [i32;5]) -> Result<Self> {
+        unsafe {
+            let style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOPMOST;
+            let win = CreateWindowExW(style, FROST, w!(""), WS_POPUP, x,y,w,h,None,None,Some(GetModuleHandleW(None)?.into()),None)?;
+            let guard = Self(id(win), std::cell::Cell::new([0; 3]));
+            // The composited surface already paints the rim and shadow.
+            use windows::Win32::Graphics::Dwm::*;
+            let policy = DWMNCRP_DISABLED;
+            let _ = DwmSetWindowAttribute(win, DWMWA_NCRENDERING_POLICY, &policy as *const _ as _, 4);
+            let border = 0xfffffffeu32;
+            let _ = DwmSetWindowAttribute(win, DWMWA_BORDER_COLOR, &border as *const _ as _, 4);
+            SetLayeredWindowAttributes(win, COLORREF(0), 255, LWA_ALPHA)?;
+            guard.place(show, [x,y,w,h,r], false)?;
+            if !winrust_common::style::set_glass(win.0, 0x101010, Some(1)) {
+                return Err(Error::from_thread());
+            }
+            SetWindowPos(win, Some(hwnd(show)), x,y,w,h,SWP_SHOWWINDOW | SWP_NOACTIVATE)?;
+            Ok(guard)
+        }
+    }
+    pub fn lies(&self, [x,y,w,h,_]: [i32;5]) -> bool { place_of(self.0) == Some((x,y,w,h)) }
+    pub fn place(&self, show: isize, [x,y,w,h,r]: [i32;5], moving: bool) -> Result<()> {
+        unsafe {
+            let win = hwnd(self.0);
+            let r = r.min(w/2).min(h/2).max(0);
+            if self.1.get() != [w,h,r] {
+                let region = CreateRectRgn(0, r, w, h-r);
+                if region.is_invalid() { return Err(Error::from_thread()); }
+                let mut y = 0;
+                while y < r {
+                    let cut = corner_cut(r, y);
+                    let mut end = y + 1;
+                    while end < r && corner_cut(r, end) == cut { end += 1; }
+                    for (top, bottom) in [(y, end), (h-end, h-y)] {
+                        let part = CreateRectRgn(cut, top, w-cut, bottom);
+                        let ok = !part.is_invalid() && CombineRgn(Some(region), Some(region), Some(part), RGN_OR).0 != 0;
+                        let _ = DeleteObject(part.into());
+                        if !ok {
+                            let _ = DeleteObject(region.into());
+                            return Err(Error::from_thread());
+                        }
+                    }
+                    y = end;
+                }
+                if SetWindowRgn(win, Some(region), moving) == 0 {
+                    let _ = DeleteObject(region.into());
+                    return Err(Error::from_thread());
+                }
+                self.1.set([w,h,r]);
+            }
+            if moving { SetWindowPos(win, Some(hwnd(show)), x,y,w,h,SWP_NOACTIVATE)?; }
+            Ok(())
+        }
+    }
+}
+
 pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message(), key_message()]);
+        unsafe extern "system" fn frost_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            // Acrylic owns the entire client area, including newly exposed pixels.
+            if m == WM_ERASEBKGND { return LRESULT(1); }
+            unsafe { DefWindowProcW(h,m,w,l) }
+        }
+        let frost = WNDCLASSW { lpfnWndProc: Some(frost_proc), hInstance: hi.into(), lpszClassName: FROST,
+            ..Default::default() };
+        let _ = RegisterClassW(&frost);
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
             if RegisterClassW(&wc) == 0 {
@@ -361,13 +477,17 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
             let on = BOOL(1);
             use windows::Win32::Graphics::Dwm::*;
-            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+            // The input HWND carries a binary hit region, never a visual backdrop.
+            if h == show {
+                let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+            }
             // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
         }
         Ok((id(show), id(input)))
     }
 }
+
 /// Move and resize a window without activating or redrawing it.
 pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
     unsafe {
@@ -514,6 +634,23 @@ pub fn cancel_ime(h: isize) {
     }
 }
 
+/// The process of the instance that is running, once it has a window.
+pub fn owner() -> Option<u32> {
+    let h = unsafe { FindWindowW(HOST, &home()) }.ok()?;
+    Some(smooth_platform::wins::pid(h)).filter(|p| *p != 0)
+}
+/// Is it there, and does it answer?
+pub fn up() -> bool {
+    unsafe {
+        FindWindowW(HOST, &home()).is_ok_and(|h| !GetPropW(h, READY).is_invalid() && SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 500, None).0 != 0)
+    }
+}
+/// The bar has been built.
+pub fn ready(host: isize) {
+    let _ = unsafe { SetPropW(hwnd(host), READY, Some(HANDLE(1 as _))) };
+}
+const READY: PCWSTR = w!("SmoothReady");
+
 /// Send a request to the instance that is already running.
 pub fn there() -> bool {
     unsafe { FindWindowW(HOST, &home()) }.is_ok()
@@ -539,4 +676,45 @@ mod tests {
         assert_eq!(utf16_to_char_offset("a😀b", 4), 3);
         assert_eq!(utf16_to_char_offset("a😀b", 99), 3);
     }
+}
+
+
+/// Downsample before reading any pixels back. Only the blurred frame leaves this function.
+pub fn panel_background(x: i32, y: i32, width: i32, height: i32) -> Option<smooth_platform::image::Pixels> {
+    // Match the opening blur to the slightly wider native acrylic kernel.
+    let sample = |n: i32| (n as f32 / 8.5).round() as i32;
+    let (w, h) = (sample(width), sample(height));
+    if w < 1 || h < 1 { return None; }
+    let mut info = BITMAPINFO::default();
+    info.bmiHeader = BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h,
+        biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    let mut bgra = unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() { return None; }
+        let dc = CreateCompatibleDC(Some(screen));
+        let result = (|| {
+            if dc.is_invalid() { return None; }
+            let bmp = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+            let old = SelectObject(dc, bmp.into());
+            SetStretchBltMode(dc, HALFTONE);
+            let ok = StretchBlt(dc, 0, 0, w, h, Some(screen), x, y, width, height, SRCCOPY).as_bool();
+            let data = (ok && !bits.is_null() && GdiFlush().as_bool()).then(|| {
+                std::slice::from_raw_parts(bits.cast::<u8>(), w as usize * h as usize * 4).to_vec()
+            });
+            SelectObject(dc, old);
+            let _ = DeleteObject(bmp.into());
+            data
+        })();
+        if !dc.is_invalid() { let _ = DeleteDC(dc); }
+        ReleaseDC(None, screen);
+        result?
+    };
+    for pixel in bgra.chunks_exact_mut(4) { pixel[3] = 255; }
+    let mut frame = smooth_platform::image::Pixels { w: w as u32, h: h as u32, bgra };
+    // Three box passes approximate a 21 px Gaussian.
+    frame.blur(2);
+    Some(frame)
 }

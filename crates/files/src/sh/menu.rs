@@ -17,15 +17,28 @@ impl MenuTarget {
         }
     }
     fn query_flags(&self, shift: bool) -> u32 {
-        let base = match self { Self::Selection(_) => CMF_NORMAL, Self::FolderBg(_) => CMF_NORMAL | CMF_EXPLORE };
+        // Windows' own "Rename", at its own place
+        let base = match self { Self::Selection(p) if !p.is_empty() && crate::desktop::plain() => CMF_NORMAL | CMF_CANRENAME, Self::Selection(_) => CMF_NORMAL, Self::FolderBg(_) => CMF_NORMAL | CMF_EXPLORE };
         if shift { base | CMF_EXTENDEDVERBS } else { base }
     }
+    /// The desktop itself in permanent mode: "View" and the rest are not in the shell's own menu.
+    fn classic_desktop(&self) -> bool { matches!(self, Self::Selection(p) if p.is_empty()) && crate::desktop::plain() }
     fn extra_at_bottom(&self) -> bool { matches!(self, Self::FolderBg(_)) }
     fn intercept_properties(&self) -> bool {
         match self { Self::Selection(paths) => !paths.is_empty(), Self::FolderBg(_) => true }
     }
     fn invoke_dir(&self) -> Option<&Path> {
         match self { Self::Selection(_) => None, Self::FolderBg(dir) => Some(dir.as_path()) }
+    }
+}
+
+/// What Explorer's own desktop adds to the shell's menu, and nothing in bold: a click does nothing there by itself.
+unsafe fn classic_desktop(cm: &IContextMenu, menu: HMENU) {
+    unsafe {
+        let count = GetMenuItemCount(Some(menu)).max(0);
+        let pastes = (0..count).map(|i| GetMenuItemID(menu, i) as i32).any(|id| id > 0 && command_verb(cm, id).as_deref() == Some("paste"));
+        let _ = SetMenuDefaultItem(menu, u32::MAX, 0);
+        crate::desktop::classic_items(menu.0, pastes);
     }
 }
 
@@ -39,6 +52,7 @@ unsafe fn show_inline(hwnd: HWND, target: &MenuTarget, extra: &[(u32, &str)], pt
         strip_system_zip(menu);
         if extra.iter().any(|&(id, _)| id == crate::MENU_PIN) { hide_shell_pins(&cm, menu); }
         insert_extra_items(menu, extra, target.extra_at_bottom());
+        if target.classic_desktop() { classic_desktop(&cm, menu); }
         if themed { popup.apply_shell_theme(); }
         let msg = if crate::menu::themed_shell_active() { cm.cast::<IContextMenu3>().ok().map(MenuMessages::Themed) } else { None };
         let _guard = MenuMessagesGuard::set(msg.or_else(|| cm.cast::<IContextMenu2>().ok().map(MenuMessages::Native)));
@@ -47,7 +61,7 @@ unsafe fn show_inline(hwnd: HWND, target: &MenuTarget, extra: &[(u32, &str)], pt
         crate::menu::halo::over();
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         drop(_guard);
-        if id == 0 || extra.iter().any(|e| e.0 as i32 == id) {
+        if id == 0 || id >= crate::desktop::CLASSIC as i32 || extra.iter().any(|e| e.0 as i32 == id) {
             return Ok(if id == 0 { MenuChoice::Dismissed } else { MenuChoice::Custom(id as u32) });
         }
         if id > 0 {
@@ -58,6 +72,7 @@ unsafe fn show_inline(hwnd: HWND, target: &MenuTarget, extra: &[(u32, &str)], pt
             match verb.as_deref() {
                 Some("delete") => return Ok(MenuChoice::Delete),
                 Some("rename") => return Ok(MenuChoice::Rename),
+                Some("setdesktopwallpaper") if desktop => return Ok(MenuChoice::Custom(crate::MENU_WALLPAPER)),
                 Some("paste") => return Ok(MenuChoice::Paste),
                 _ => {}
             }
@@ -126,7 +141,7 @@ pub(super) fn show_target(h: *mut c_void, target: MenuTarget, extra: &[(u32, &st
         };
         let shift = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0; // VK_SHIFT
         let desktop = crate::desk();
-        let themed = desktop && crate::desktop_menu_theme().exists();
+        let themed = desktop && !crate::desktop::plain() && crate::desktop_menu_theme().exists();
 
         struct EventHandle(usize);
         impl EventHandle {
@@ -200,6 +215,7 @@ pub(super) fn show_target(h: *mut c_void, target: MenuTarget, extra: &[(u32, &st
             strip_system_zip(menu);
             if extra_owned.iter().any(|&(id, _)| id == crate::MENU_PIN) { hide_shell_pins(&cm, menu); }
             insert_extra_items(menu, &extra_owned, target.extra_at_bottom());
+            if target.classic_desktop() { classic_desktop(&cm, menu); }
             if themed { popup.apply_shell_theme(); }
             let msg = if crate::menu::themed_shell_active() { cm.cast::<IContextMenu3>().ok().map(MenuMessages::Themed) } else { None };
             let _guard = MenuMessagesGuard::set(msg.or_else(|| cm.cast::<IContextMenu2>().ok().map(MenuMessages::Native)));
@@ -211,7 +227,7 @@ pub(super) fn show_target(h: *mut c_void, target: MenuTarget, extra: &[(u32, &st
             let _ = PostMessageW(Some(host), WM_NULL, WPARAM(0), LPARAM(0));
             drop(_guard);
 
-            if id == 0 || extra_owned.iter().any(|e| e.0 as i32 == id) {
+            if id == 0 || id >= crate::desktop::CLASSIC as i32 || extra_owned.iter().any(|e| e.0 as i32 == id) {
                 if !desktop && GetForegroundWindow() == host {
                     let _ = SetForegroundWindow(HWND(main_raw as *mut c_void));
                 }
@@ -227,6 +243,7 @@ pub(super) fn show_target(h: *mut c_void, target: MenuTarget, extra: &[(u32, &st
             let intercepted = match verb.as_deref() {
                 Some("delete") => Some(MenuChoice::Delete),
                 Some("rename") => Some(MenuChoice::Rename),
+                Some("setdesktopwallpaper") if desktop => Some(MenuChoice::Custom(crate::MENU_WALLPAPER)), // needs Explorer (#571)
                 Some("paste") => Some(MenuChoice::Paste),
                 _ => None,
             };

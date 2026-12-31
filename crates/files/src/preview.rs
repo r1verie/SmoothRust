@@ -235,7 +235,7 @@ unsafe extern "system" fn list_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id
         }
         // anything that moves or replaces the rows under the pointer
         WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_MOUSEWHEEL | WM_KEYDOWN | WM_KILLFOCUS | LVM_SETITEMCOUNT => {
-            if m == WM_KILLFOCUS { look::close(); }
+            if m == WM_KILLFOCUS && !look::owns_focus(wp as HWND) { look::release(); look::close(); }
             hide();
         }
         WM_KEYUP if wp == VK_SPACE as usize => look::key_up(),

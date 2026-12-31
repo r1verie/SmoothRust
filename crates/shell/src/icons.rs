@@ -14,6 +14,13 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// The picture of the user's account in Windows, if they have chosen one.
+pub const ME: &str = "me:";
+fn me() -> Option<PathBuf> {
+    let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{}", crate::permanent::user()?);
+    ["Image192", "Image208", "Image240", "Image96", "Image448"].iter().filter_map(|n| smooth_platform::util::reg_text(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, &key, n)).map(PathBuf::from).find(|p| p.is_file())
+}
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("preview:") {
@@ -28,6 +35,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
+    }
+    if key == ME {
+        return image::load(&me()?.to_string_lossy(), 128).ok();
     }
     if key.starts_with("tray:") || key.is_empty() {
         return None;

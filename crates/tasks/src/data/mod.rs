@@ -210,15 +210,15 @@ impl Data {
         #[allow(unused_mut)]
         let mut d = Data::new_inner(cfg, is_admin);
         #[cfg(test)]
-        d.warm_up(|| {});
+        d.warm_up(|| {}, || {});
         d
     }
 
     /// адаптеры (DXGI/D3D12) и счётчики PDH — в фоне: на UI-потоке это 0.4–0.8 с до первого кадра здесь
     /// (замер на этом ПК: адаптеры 402–489 мс, холодный PDH 299 мс), #1790
     /// Not before the window has its rows: while the libraries of the video driver are loaded no other thread can start.
-    pub fn warm_up(&mut self, counting: impl FnOnce() + Send + 'static) {
-        self.warm = Some(warm::start(counting));
+    pub fn warm_up(&mut self, counting: impl FnOnce() + Send + 'static, arrived: impl Fn() + Send + 'static) {
+        self.warm = Some(warm::start(counting, arrived));
     }
 
     fn new_inner(cfg: store::Settings, is_admin: bool) -> Data {

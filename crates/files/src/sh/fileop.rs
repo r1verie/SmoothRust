@@ -178,11 +178,15 @@ pub(crate) fn fileop_with(h: *mut c_void, op: Op, from: &[PathBuf], to: &PathBuf
                     selected = Some(keep.filter(|k| !k.is_empty()).ok_or(E_ABORT)?);
                 }
             }
+            let twins = if matches!(op, Op::Copy) && !is_portable(to) { crate::jobs::twins(from, to) } else { Vec::new() };
             for (i, p) in from.iter().enumerate() {
                 if selected.as_ref().is_some_and(|keep| keep.binary_search(&i).is_err()) { continue; }
                 let it = item(p)?;
                 match (op, &dest) {
-                    (Op::Copy, Some(d)) => fo.CopyItem(&it, d, PCWSTR::null(), None)?,
+                    (Op::Copy, Some(d)) => match twins.get(i).and_then(|t| t.as_ref()) {
+                        Some(new) => fo.CopyItem(&it, d, &HSTRING::from(new), None)?,
+                        None => fo.CopyItem(&it, d, PCWSTR::null(), None)?,
+                    },
                     (Op::Move, Some(d)) => fo.MoveItem(&it, d, PCWSTR::null(), None)?,
                     _ => fo.DeleteItem(&it, None)?,
                 }

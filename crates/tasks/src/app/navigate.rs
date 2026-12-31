@@ -100,6 +100,7 @@ impl App {
             }
             VK_ESCAPE => { to_list(); }
             VK_RETURN | VK_DOWN => {
+                self.apply_search();
                 to_list();
                 let first = {
                     let ui = self.ui.borrow();
