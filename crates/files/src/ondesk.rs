@@ -381,7 +381,12 @@ unsafe fn background(h: HWND, d: &Desk, at: POINT) {
             let key = PROPERTYKEY { fmtid: GUID::from_u128(0xB725F130_47EF_101A_A5F1_02608C9EEBAC), pid };
             let _ = d.view.SetSortColumns(&[SORTCOLUMN { propkey: key, direction: if up { SORT_ASCENDING } else { SORT_DESCENDING } }]);
         }
-        4 => if let Ok(v) = d.view.cast::<IShellView>() { let _ = v.Refresh(); },
+        4 => if let Ok(v) = d.view.cast::<IShellView>() {
+            // A click meanwhile is kept, and its menu comes right after.
+            WARMING.set(true);
+            let _ = v.Refresh();
+            WARMING.set(false);
+        },
         35 => winrust_common::settings::open("ms-settings:display"),
         36 => winrust_common::settings::open("ms-settings:personalization"),
         5 => properties(&here),
@@ -434,6 +439,34 @@ pub(crate) fn open_folder(p: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// What the desktop answers while it is refreshed. By hand: its icons blink.
+    #[test]
+    #[ignore]
+    fn the_desktop_answers_after_a_refresh() {
+        sh::init();
+        unsafe {
+            for round in 0..3 {
+                let d = desk_view().unwrap();
+                let (list, def) = (d.list, GetParent(d.list));
+                let t = Instant::now();
+                d.view.cast::<IShellView>().unwrap().Refresh().unwrap();
+                println!("round {round}: refresh took {:?}", t.elapsed());
+                let mut last = String::new();
+                while t.elapsed() < Duration::from_millis(1400) {
+                    let began = t.elapsed().as_millis();
+                    let now = match desk_view() {
+                        Err(e) => format!("no view: {e}"),
+                        Ok(d) => format!("same window {}, count {:?}, picked {:?}, at {:?}", d.list == list, d.view.ItemCount(SVGIO_ALLVIEW).map_err(|e| e.code()), d.selected().map(|p| p.len()), d.at(POINT { x: 1, y: 1 })),
+                    };
+                    let now = format!("{now}, seen {} {}", IsWindowVisible(list), IsWindowVisible(def));
+                    let took = t.elapsed().as_millis() - began;
+                    if now != last || took > 60 { println!("  {began} ms (+{took}): {now}"); }
+                    last = now;
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            }
+        }
+    }
     /// Only reads, nothing on the desktop changes. Needs a desktop with Explorer: `--ignored`.
     #[test]
     #[ignore]

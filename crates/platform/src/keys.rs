@@ -698,6 +698,8 @@ thread_local! {
     static MOUSE: Cell<Option<HHOOK>> = const { Cell::new(None) };
     /// The right button went down here, and Windows does not know.
     static HELD: Cell<Option<(POINT, u32)>> = const { Cell::new(None) }; // where and when
+    /// When something was last clicked in our menu for the desktop.
+    static CHOSEN: Cell<Option<u32>> = const { Cell::new(None) };
     static LETTER: Cell<u64> = const { Cell::new(0) }; // when one was typed: a space after it belongs to a name
     static SPACE: Cell<Option<u64>> = const { Cell::new(None) }; // held since then, and not told to Windows
     static PASTED: Cell<u64> = const { Cell::new(0) };
@@ -710,12 +712,28 @@ fn class(h: HWND) -> String {
 fn is_desk(root: HWND) -> bool {
     matches!(class(root).as_str(), "Progman" | "WorkerW")
 }
+/// With such a window in front, a right click on the desktop may come at any moment: the desktop, or our menu for it.
+fn awaits_click(front: &str) -> bool {
+    matches!(front, "Progman" | "WorkerW" | "SmoothDeskHost")
+}
 /// The icons of the desktop, or the place for them.
 fn over_desk(p: POINT) -> bool {
     unsafe {
         let h = WindowFromPoint(p);
         matches!(class(h).as_str(), "SysListView32" | "SHELLDLL_DefView") && is_desk(GetAncestor(h, GA_ROOT))
     }
+}
+/// Our menu for the desktop, or what is drawn around it.
+fn on_our_menu(p: POINT) -> bool {
+    unsafe {
+        let front = GetForegroundWindow();
+        let h = WindowFromPoint(p);
+        class(front) == "SmoothDeskHost" && !h.is_invalid() && crate::wins::pid(h) == crate::wins::pid(front)
+    }
+}
+/// Is a menu in which something was chosen then on its way out?
+fn closes(chosen: Option<u32>, now: u32) -> bool {
+    chosen.is_some_and(|t| now.wrapping_sub(t) < 300)
 }
 /// Says whether the pointer moved: then the next look comes sooner, so that a click right after the way to the desktop is ours.
 fn watch_desk() -> bool {
@@ -725,7 +743,8 @@ fn watch_desk() -> bool {
         let over = known && over_desk(p);
         let moved = known && !over && LOOKED.replace((p.x, p.y)) != (p.x, p.y);
         // With the desktop in front it is there before the pointer is: no click comes too early for it.
-        let want = over || HELD.get().is_some() || DESK.load(Relaxed) && is_desk(GetForegroundWindow());
+        // While our menu is open its window is in front. The next click on the desktop may come as soon as it closes.
+        let want = over || HELD.get().is_some() || DESK.load(Relaxed) && awaits_click(&class(GetForegroundWindow()));
         NEAR.set(if over { NEAR.get().saturating_add(1) } else { 0 });
         if NEAR.get() == 2 {
             tell(Key::DeskNear); // not on every way across
@@ -749,7 +768,9 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let e = &*(l.0 as *const MSLLHOOKSTRUCT);
         if code == HC_ACTION as i32 && e.dwExtraInfo != OURS {
             match w.0 as u32 {
-                WM_RBUTTONDOWN if DESK.load(Relaxed) && over_desk(e.pt) => {
+                WM_LBUTTONUP if DESK.load(Relaxed) && on_our_menu(e.pt) => CHOSEN.set(Some(e.time)),
+                // Right after something was chosen, our menu is still there for a moment. The click is for what is under it.
+                WM_RBUTTONDOWN if DESK.load(Relaxed) && (over_desk(e.pt) || closes(CHOSEN.take(), e.time) && on_our_menu(e.pt)) => {
                     HELD.set(Some((e.pt, e.time)));
                     return LRESULT(1);
                 }
@@ -920,6 +941,20 @@ mod tests {
     const ALT: u16 = VK_LMENU.0;
     const TAB: u16 = VK_TAB.0;
 
+    #[test]
+    fn a_menu_closes_for_a_moment_only() {
+        assert!(closes(Some(1000), 1000) && closes(Some(1000), 1299) && closes(Some(u32::MAX - 5), 20));
+        assert!(!closes(Some(1000), 1300) && !closes(None, 1000));
+    }
+    #[test]
+    fn clicks_on_the_desktop_are_awaited_while_our_menu_is_open() {
+        for front in ["Progman", "WorkerW", "SmoothDeskHost"] {
+            assert!(awaits_click(front), "{front}");
+        }
+        for front in ["Chrome_WidgetWin_1", "RustExplorer", "CabinetWClass", "SmoothShellHost", ""] {
+            assert!(!awaits_click(front), "{front}");
+        }
+    }
     #[test]
     fn win_alone_opens_start_and_hides_it_from_windows() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
