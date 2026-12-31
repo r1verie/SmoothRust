@@ -17,3 +17,14 @@ pub fn active() -> bool {
     })
 }
 pub const MARK: &str = r"Local\SmoothDesktopShell";
+/// Whoever is at the top waits for this, to undo it all and bring Explorer back.
+pub const BACK: &str = r"Local\SmoothDesktopBack";
+/// Asks for that. False if there is nobody to ask.
+pub fn go_back() -> bool {
+    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::{OpenEventW, SetEvent}};
+    let name: Vec<u16> = BACK.encode_utf16().chain([0]).collect();
+    unsafe {
+        let h = OpenEventW(0x0002 /* EVENT_MODIFY_STATE */, 0, name.as_ptr());
+        !h.is_null() && { let ok = SetEvent(h) != 0; CloseHandle(h); ok }
+    }
+}

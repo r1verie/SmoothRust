@@ -277,6 +277,7 @@ pub enum Act {
     /// Be the shell of Windows from the next sign-in on, or not any more.
     Permanent(bool),
     PermanentLater,
+    PermanentKeep,
     Space(crate::parts::Space),
     /// Archives open in the built-in file manager, or in the program Windows has for them.
     OwnZip(bool),
@@ -511,6 +512,8 @@ pub struct Permanent {
     pub busy: bool,
     /// The question to sign out has been put off.
     pub later: bool,
+    /// Nobody has said yet that it is to stay: Explorer comes back with the next sign-in.
+    pub trial: bool,
 }
 impl Permanent {
     /// What makes no sense without Explorer is not shown: to quit, to start with Windows, and to take its place in parts.

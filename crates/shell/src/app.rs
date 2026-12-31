@@ -2244,6 +2244,10 @@ impl App {
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
         self.clear_tray_menu();
+        if what == What::Settings(Page::General) {
+            // The question may have been answered in its own window meanwhile.
+            self.st.permanent.trial = self.st.permanent.active && crate::permanent::trial() != crate::permanent::Trial::Kept;
+        }
         if what == What::Settings(Page::General) && !self.run.hands_off {
             jobs::running(&self.link);
         }

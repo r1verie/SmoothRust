@@ -382,7 +382,11 @@ fn rows(l: &mut List, p: Page) {
                 l.button(tr("Install Smooth Desktop"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install(true));
             }
             l.switch(tr("Permanent mode"), if p.busy { tr("Windows asks for permission") } else { tr("Stops Explorer at sign-in to save RAM and CPU") }, p.on, Act::Permanent(!p.on));
+            if p.active && p.trial {
+                l.button(own("Keep Permanent mode"), own("Not decided yet: Explorer comes back at your next sign-in"), own("Keep it"), Act::PermanentKeep);
+            }
             if p.fixed() {
+                l.note(&format!("{} {}.", own("To bring Windows Explorer back at any moment, also when nothing else reacts, press"), crate::safety::KEYS));
                 l.note(tr("To recover Explorer, hold left Shift + left Ctrl at sign-in, or run rollback.bat from the Smooth folder in Program Files."));
             }
             if !p.fixed() {

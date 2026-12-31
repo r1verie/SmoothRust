@@ -148,6 +148,8 @@ impl Ui {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
     RunTask,
+    /// Back from permanent mode.
+    Explorer,
     EndTask,
     Restart,
     EndTree,

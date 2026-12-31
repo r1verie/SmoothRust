@@ -20,6 +20,7 @@ mod permanent;
 mod pick;
 mod record;
 mod render;
+mod safety;
 mod search;
 mod snip;
 mod state;

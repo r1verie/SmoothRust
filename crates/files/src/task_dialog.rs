@@ -5,7 +5,7 @@ use std::ptr;
 use windows_sys::Win32::{
     Foundation::{FreeLibrary, HWND},
     System::LibraryLoader::{GetProcAddress, LoadLibraryW},
-    UI::Controls::{PFTASKDIALOGCALLBACK, TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TDCBF_CANCEL_BUTTON,
+    UI::Controls::{PFTASKDIALOGCALLBACK, TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TDCBF_CANCEL_BUTTON, TDN_CREATED,
         TDF_ALLOW_DIALOG_CANCELLATION, TDF_USE_COMMAND_LINKS},
 };
 
@@ -23,6 +23,29 @@ pub(super) fn choose(owner: HWND, title: &str, heading: &str, content: &str, lab
         pszVerificationText: verify.as_ref().map_or(ptr::null(), |s| s.as_ptr()), pfCallback: callback, ..Default::default()
     };
     show(&config)
+}
+
+/// A question of nobody's in particular, over everything else. Which answer was given; `None` if the box was just closed.
+pub fn question(title: &str, heading: &str, content: &str, answers: &[&str]) -> Result<Option<usize>, String> {
+    unsafe extern "system" fn above(h: HWND, m: u32, _: usize, _: isize, _: isize) -> i32 {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE};
+        if m == TDN_CREATED as u32 {
+            unsafe {
+                SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                SetForegroundWindow(h);
+            }
+        }
+        0
+    }
+    let (title, heading, content) = (w(title), w(heading), w(content));
+    let texts: Vec<_> = answers.iter().map(|s| w(s)).collect();
+    let buttons: Vec<_> = texts.iter().zip(FIRST_ID..).map(|(s, id)| TASKDIALOG_BUTTON { nButtonID: id, pszButtonText: s.as_ptr() }).collect();
+    let config = TASKDIALOGCONFIG {
+        cbSize: size_of::<TASKDIALOGCONFIG>() as u32, dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS,
+        pszWindowTitle: title.as_ptr(), pszMainInstruction: heading.as_ptr(), pszContent: content.as_ptr(),
+        cButtons: buttons.len() as u32, pButtons: buttons.as_ptr(), nDefaultButton: FIRST_ID, pfCallback: Some(above), ..Default::default()
+    };
+    show(&config).map(|(id, _)| usize::try_from(id - FIRST_ID).ok())
 }
 
 /// Shows the box and waits: (the button that closed it, the checkbox).

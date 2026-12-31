@@ -523,6 +523,11 @@ impl App {
                 self.st.permanent.later = true;
                 self.dirty |= topic::VIEW;
             }
+            Act::PermanentKeep => {
+                crate::permanent::keep();
+                self.st.permanent.trial = false;
+                self.dirty |= topic::VIEW;
+            }
             Act::Autostart(_) if self.st.permanent.fixed() => {}
             Act::Autostart(on) => {
                 let done = crate::install::set_autostart(on);

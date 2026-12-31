@@ -168,6 +168,10 @@ mod tests {
     }
     #[test]
     fn nobody_is_the_shell_beside_explorer() {
-        assert!(!there());
+        // This may run on a computer in permanent mode.
+        // What stands in for Explorer there, for the apps of the Store, has a window of the same name.
+        let owner = unsafe { FindWindowW(w!("Progman"), w!("Program Manager")) }.ok().and_then(|h| crate::util::process_path(crate::wins::pid(h)));
+        let explorer = owner.is_some_and(|p| p.to_lowercase().ends_with(r"\explorer.exe"));
+        assert!(!(there() && explorer));
     }
 }

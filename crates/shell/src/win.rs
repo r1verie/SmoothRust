@@ -645,6 +645,9 @@ pub fn up() -> bool {
         FindWindowW(HOST, &home()).is_ok_and(|h| !GetPropW(h, READY).is_invalid() && SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 500, None).0 != 0)
     }
 }
+pub fn host_window() -> windows::core::Result<HWND> {
+    unsafe { FindWindowW(HOST, &home()) }
+}
 /// The bar has been built.
 pub fn ready(host: isize) {
     let _ = unsafe { SetPropW(hwnd(host), READY, Some(HANDLE(1 as _))) };

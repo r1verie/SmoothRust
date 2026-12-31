@@ -85,6 +85,7 @@ impl App {
         ]
         .into_iter()
         .chain((!d.is_admin).then_some([MI::Sep, MI::Item(t!("Перезапустить от имени администратора", "Restart as administrator", ar: "إعادة التشغيل كمسؤول", ja: "管理者として再起動", pt: "Reiniciar como administrador", zh: "以管理员身份重启", es: "Reiniciar como administrador", de: "Als Administrator neu starten", fr: "Redémarrer en tant qu’administrateur", tr: "Yönetici olarak yeniden başlat", tw: "以系統管理員身分重新啟動", uk: "Перезапустити від імені адміністратора", pl: "Uruchom ponownie jako administrator"), Act::RelaunchAdmin)]).into_iter().flatten())
+        .chain(winrust_common::permanent::active().then(|| [MI::Sep, MI::Item(t!("Вернуть Проводник Windows", "Bring Windows Explorer back").into(), Act::Explorer)]).into_iter().flatten())
         .collect()
     }
 
@@ -190,6 +191,7 @@ fn rows<'a>(items: &'a [MI], acts: &mut Vec<Act>) -> Vec<rust_explorer::shared_m
 fn glyph(a: Act) -> &'static str {
     match a {
         Act::RunTask => "\u{E710}",
+        Act::Explorer => "\u{E7A7}",
         Act::EndTask | Act::StartDisable | Act::BoostOff => "\u{E711}",
         Act::Restart | Act::RefreshNow => "\u{E72C}",
         Act::EndTree | Act::RuleDelete => "\u{E74D}",

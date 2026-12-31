@@ -786,6 +786,41 @@ thread_local! {
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
+/// How far something has to move to lie inside `room`. `None`: it does already, or is too big for it.
+fn inwards(r: RECT, room: RECT) -> Option<(i32, i32)> {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if w <= 0 || h <= 0 || w > room.right - room.left || h > room.bottom - room.top {
+        return None;
+    }
+    let x = r.left.min(room.right - w).max(room.left) - r.left;
+    let y = r.top.min(room.bottom - h).max(room.top) - r.top;
+    (x != 0 || y != 0).then_some((x, y))
+}
+/// Without Explorer the windows it would find a place for (the choice of a program for a file, properties and others) may
+/// come up partly outside the screen. This is WinRust's way to put them right, without what Windows adds around a window.
+fn keep_inside(h: HWND) {
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        // A window that is on no screen at all was put there on purpose.
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || IsZoomed(h).as_bool() || GetAncestor(h, GA_ROOT) != h || style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
+            return;
+        }
+        let m = MonitorFromWindow(h, MONITOR_DEFAULTTONULL);
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if m.is_invalid() || !GetMonitorInfoW(m, &mut i).as_bool() {
+            return;
+        }
+        let (mut all, mut seen) = (RECT::default(), RECT::default());
+        if GetWindowRect(h, &mut all).is_err() || DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            return;
+        }
+        if let Some((x, y)) = inwards(seen, i.rcWork) {
+            // Not waiting for it: it may be busy.
+            let _ = SetWindowPos(h, None, all.left + x, all.top + y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
 pub fn watch(post: Post<Change>) {
     unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
@@ -812,7 +847,12 @@ pub fn watch(post: Post<Change>) {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
-                    _ => return,
+                    _ => {
+                        if crate::shell::active() {
+                            keep_inside(h);
+                        }
+                        return;
+                    }
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
                 let now = Instant::now();
@@ -896,6 +936,16 @@ pub fn describe(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_window_that_sticks_out_moves_only_as_far_as_it_has_to() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let room = r(0, 0, 1920, 1032);
+        assert_eq!(inwards(r(-200, 100, 300, 500), room), Some((200, 0)));
+        assert_eq!(inwards(r(1700, 900, 2000, 1100), room), Some((-80, -68)));
+        assert_eq!(inwards(r(0, 0, 960, 1032), room), None, "half of the screen");
+        assert_eq!(inwards(r(-5, -5, 1925, 1085), room), None, "bigger than the screen");
+        assert_eq!(inwards(r(1900, 10, 2300, 300), r(1920, 0, 3840, 1080)), Some((20, 0)), "the second screen");
+    }
 
     #[test]
     fn a_window_shows_the_icon_it_was_given() {

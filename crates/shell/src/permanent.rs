@@ -33,6 +33,8 @@ const EVERYONE: &str = r"SYS:Microsoft\Windows NT\CurrentVersion\Winlogon";
 const EACH: &str = r"USR:Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
 /// Ours, in the settings of the user: which program to run, and how things were before.
 const OWN: &str = r"Software\Smooth Desktop\Permanent";
+/// There as long as nobody has said that it is to stay: 2 before the first sign-in, 1 from then on.
+const TRIAL: &str = "Trial";
 /// What opens a folder, for this user.
 const FOLDERS: [&str; 3] = ["Directory", "Folder", "Drive"];
 const ROLLBACK: &str = "Smooth Desktop rollback";
@@ -93,6 +95,52 @@ fn named(line: &str) -> bool {
 pub fn program() -> Option<PathBuf> {
     util::reg_text(HKEY_CURRENT_USER, OWN, "Program").map(PathBuf::from).filter(|p| p.is_file())
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Trial {
+    /// This is the first time.
+    New,
+    /// We have been the shell once, and were not asked to stay.
+    Unanswered,
+    Kept,
+}
+impl Reg {
+    fn trial(&self) -> Trial {
+        match util::reg_u32(self.user.0, &self.mine(OWN), TRIAL) {
+            None => Trial::Kept,
+            Some(2) => Trial::New,
+            Some(_) => Trial::Unanswered,
+        }
+    }
+    fn set_trial(&self, t: Trial) -> Result<()> {
+        let key = self.mine(OWN);
+        match t {
+            Trial::New => util::reg_set_u32(self.user.0, &key, TRIAL, 2),
+            Trial::Unanswered => util::reg_set_u32(self.user.0, &key, TRIAL, 1),
+            Trial::Kept => {
+                util::reg_delete(self.user.0, &key, TRIAL);
+                Ok(())
+            }
+        }
+    }
+    /// The one that counts, or the one for trying things out next to it (`wrapper::DRY`).
+    fn here() -> Self {
+        let mut r = Self::real();
+        if cfg!(feature = "dry") {
+            r.user.1 = "Software\\Smooth Desktop dry\\".into();
+        }
+        r
+    }
+}
+pub fn trial() -> Trial {
+    Reg::here().trial()
+}
+pub fn begun() {
+    let _ = Reg::here().set_trial(Trial::Unanswered);
+}
+/// All is well, it stays.
+pub fn keep() {
+    let _ = Reg::here().set_trial(Trial::Kept);
+}
 /// Is it set up for this user? It counts from the next sign-in on.
 pub fn chosen() -> bool {
     let r = Reg::real();
@@ -131,6 +179,7 @@ fn take(r: &Reg, wrapper: &Path, program: &Path, autostart: bool) -> Result<()> 
     let set = |key: &str, name: &str, v: &str| util::reg_set_text(r.user.0, key, name, v);
     set(&r.mine(OWN), "Program", &program.to_string_lossy())?;
     util::reg_set_u32(r.user.0, &r.mine(OWN), "Autostart", autostart as u32)?;
+    r.set_trial(Trial::New)?;
     for (name, line) in [("explorer.exe", format!("\"{w}\" {INTERCEPT}")), ("taskmgr.exe", format!("\"{w}\" {TASKMGR}"))] {
         let key = r.options(name);
         // The ordinary mode makes a key that goes when Windows is shut down. This one has to stay.
@@ -553,6 +602,13 @@ mod tests {
         assert_eq!(r.shell().as_deref(), Some(r#""C:\Program Files\Smooth\smooth-shell.exe""#));
         assert_eq!(util::reg_text(HKEY_CURRENT_USER, &r.shell_of_all(), "Shell").as_deref(), Some("explorer.exe"), "other users keep theirs");
         assert_eq!(util::reg_text(HKEY_CURRENT_USER, &other, "").as_deref(), Some(r#""C:\Some folder\smooth-desktop.exe" --files "%1""#));
+        // It has to be kept once, and is not asked about again.
+        let mut seen = vec![r.trial()];
+        for t in [Trial::Unanswered, Trial::Kept] {
+            r.set_trial(t).unwrap();
+            seen.push(r.trial());
+        }
+        assert_eq!(seen, [Trial::New, Trial::Unanswered, Trial::Kept]);
         // Twice is as good as once: what was there before is not forgotten for it.
         free(r).unwrap();
         take(r, &w, &p, true).unwrap();

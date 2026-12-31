@@ -1,9 +1,10 @@
 //! The shell of Windows in permanent mode: a small process that starts the bar and the desktop and waits for them.
 //! It runs from a copy that only an administrator can change. As long as all goes well it does nothing at all; if the bar
 //! does not come up or ends in a way it should not, or if somebody holds left Shift and left Ctrl while signing in,
-//! everything is undone and Explorer takes over (`permanent.rs`).
-use crate::{guard, install, intercept, parts, permanent, win};
-use smooth_core::i18n::tr;
+//! everything is undone and Explorer takes over (`permanent.rs`). The same happens for the keys in `safety.rs` at any later
+//! time, in Safe Mode, and when nobody has said at the first sign-in that all is well.
+use crate::{guard, install, intercept, parts, permanent, safety, win};
+use smooth_core::i18n::{own, tr};
 use smooth_platform::{shell, util};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -40,11 +41,14 @@ impl Drop for Process {
 impl Process {
     fn start(exe: &Path, args: &[&str]) -> Option<Self> {
         use std::os::windows::io::IntoRawHandle;
-        let p = Command::new(exe).args(args).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().ok()?;
+        let p = safety::unless_leaving(|| Command::new(exe).args(args).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn()).ok()?;
         Some(Self(HANDLE(p.into_raw_handle() as _)))
     }
     fn open(pid: u32) -> Option<Self> {
         unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, pid) }.ok().map(Self)
+    }
+    fn id(&self) -> u32 {
+        unsafe { GetProcessId(self.0) }
     }
     /// What it ended with, if it has ended.
     fn ended(&self) -> Option<u32> {
@@ -101,15 +105,27 @@ pub fn be() {
     }
     let _ = std::fs::create_dir_all(util::data_dir());
     note("start");
-    let why = run();
+    // Before anything that can go wrong.
+    safety::listen(|| leave(Why::Keys));
+    leave(run())
+}
+/// Ends this process, and with it our time as the shell. Whoever comes first says why.
+fn leave(why: Why) -> ! {
+    safety::leaving();
     note(&format!("back to Explorer: {why:?}"));
     back(why);
-    std::process::exit(DONE);
+    std::process::exit(DONE)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Why {
     Keys,
+    /// The question whether to keep it was answered with no.
+    No,
+    /// It was not answered the last time.
+    Unanswered,
+    /// Windows runs with only the most necessary.
+    Safe,
     /// There is no program to run any more.
     Missing,
     /// It has not come up in time.
@@ -126,6 +142,16 @@ fn run() -> Why {
     if held() {
         return Why::Keys;
     }
+    if safety::safe_mode() {
+        return Why::Safe;
+    }
+    let trial = permanent::trial();
+    match trial {
+        permanent::Trial::Unanswered => return Why::Unanswered,
+        // Whatever comes now, a computer that has to be switched off for it has Explorer the next time.
+        permanent::Trial::New => permanent::begun(),
+        permanent::Trial::Kept => {}
+    }
     let Some(exe) = (if DRY { std::env::current_exe().ok() } else { permanent::program() }) else { return Why::Missing };
     shell::hide_minimised();
     let began = Instant::now();
@@ -141,6 +167,7 @@ fn run() -> Why {
     // After what is to be seen first.
     let mut host = store_apps();
     let mut told = false;
+    const FROZEN: u32 = WAIT_TIMEOUT.0;
     loop {
         std::thread::sleep(Duration::from_millis(15));
         if began.elapsed() < KEYS && held() {
@@ -169,6 +196,9 @@ fn run() -> Why {
     if let Some(me) = std::env::current_exe().ok().filter(|_| !DRY) {
         let _ = Command::new(me).arg(crate::autostart::FLAG).creation_flags(DETACHED_PROCESS.0).spawn();
     }
+    if trial == permanent::Trial::New {
+        safety::question(|| leave(Why::No));
+    }
     while began.elapsed() < KEYS {
         std::thread::sleep(Duration::from_millis(50));
         if held() {
@@ -180,9 +210,10 @@ fn run() -> Why {
     let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
     let minute = Duration::from_secs(60);
     let (mut bars, mut desks, mut hosts) = (Tries::new(3, minute * 10), Tries::new(3, minute), Tries::new(5, minute * 10));
+    let (mut bar_pulse, mut desk_pulse) = (safety::Pulse::default(), safety::Pulse::default());
     loop {
         let all: Vec<HANDLE> = [Some(bar.0), Some(desk.0), host.as_ref().map(|h| h.0)].into_iter().flatten().collect();
-        let which = unsafe { WaitForMultipleObjects(&all, false, INFINITE) }.0;
+        let which = unsafe { WaitForMultipleObjects(&all, false, safety::LOOK.as_millis() as u32) }.0;
         match which {
             0 => {
                 let code = bar.ended().unwrap_or(0);
@@ -229,6 +260,18 @@ fn run() -> Why {
                     Some(p) => p,
                     None => return Why::Missing,
                 };
+            }
+            FROZEN if safety::asks_or_locked() => {}
+            FROZEN => {
+                // Ended here, they are started again above like after a crash.
+                if bar_pulse.frozen(safety::answers(win::host_window(), bar.id())) {
+                    note("the bar does not answer any more");
+                    bar.end();
+                }
+                if desk_pulse.frozen(safety::answers(safety::desktop(), desk.id())) {
+                    note("the desktop does not answer any more");
+                    desk.end();
+                }
             }
             2 if hosts.again(Instant::now()) => host = store_apps(),
             2 => host = None,
@@ -279,7 +322,13 @@ fn store_apps() -> Option<Process> {
 
 /// Undo everything, in the order that counts, and have Explorer take over.
 fn back(why: Why) {
-    if DRY || why == Why::Over {
+    if why == Why::Over {
+        return;
+    }
+    if DRY {
+        // Ours are ended as they would be, and that is all.
+        let me = std::env::current_exe().ok().and_then(|e| Some(e.file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
+        winrust_common::proc::list().into_iter().filter(|(p, n)| *p != std::process::id() && n.eq_ignore_ascii_case(&me)).for_each(|(p, _)| winrust_common::proc::kill(p));
         return;
     }
     let clean = permanent::back();
@@ -292,7 +341,7 @@ fn back(why: Why) {
     if !(clean && winrust_common::proc::start_shell_explorer().is_ok()) {
         intercept::real("");
     }
-    if matches!(why, Why::Keys | Why::Over) {
+    if matches!(why, Why::Keys | Why::No) {
         return;
     }
     for _ in 0..100 {
@@ -302,7 +351,11 @@ fn back(why: Why) {
         std::thread::sleep(Duration::from_millis(100));
     }
     smooth_core::i18n::set_language(util::system_look().language);
-    let text = tr("Smooth Desktop did not work as the desktop of Windows, so Windows Explorer is back. Permanent mode is off.");
+    let text = match why {
+        Why::Unanswered => own("Nobody chose to keep Smooth Desktop as the desktop of Windows, so Windows Explorer is back. Permanent mode is off."),
+        Why::Safe => own("Windows runs in Safe Mode, so Windows Explorer is back. Permanent mode is off. You can turn it on again in the settings of Smooth Desktop."),
+        _ => tr("Smooth Desktop did not work as the desktop of Windows, so Windows Explorer is back. Permanent mode is off."),
+    };
     let _ = unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(smooth_core::APP), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
 }
 
