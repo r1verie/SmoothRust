@@ -75,7 +75,6 @@ There is no download yet. Get [Rust](https://rustup.rs) and the Visual Studio C+
 ```
 git clone https://github.com/r1verie/SmoothRust
 cd SmoothRust
-git checkout blade16
 cargo build --release -p smooth-shell
 ```
 
