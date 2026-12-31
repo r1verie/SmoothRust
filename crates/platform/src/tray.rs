@@ -163,10 +163,8 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             removed(list.remove(i));
             true
         }),
-        SETVERSION => at.map(|i| {
-            list[i].version = r.version;
-            false
-        }),
+        // Nothing to see, but whoever passes the clicks on has to know: with the wrong version Epic Games ignores them.
+        SETVERSION => at.map(|i| std::mem::replace(&mut list[i].version, r.version) != r.version),
         ADD | MODIFY => {
             if r.what == MODIFY && at.is_none() {
                 return None;
@@ -924,6 +922,13 @@ mod tests {
         assert_eq!(go(&mut l, wire(ADD, 7, 5, "Zażółć")), Some(true));
         assert_eq!((l[0].tip.as_str(), l[0].hwnd, l[0].callback), ("Zażółć", -256, 1234));
         assert_eq!(go(&mut l, wire(MODIFY, 7, 4, "Zażółć")), Some(false), "same tip, nothing to redraw");
+        let version = |v: u32| {
+            let mut b = wire(SETVERSION, 7, 0, "");
+            b[8 + 800..][..4].copy_from_slice(&v.to_le_bytes());
+            b
+        };
+        assert_eq!(go(&mut l, version(4)), Some(true), "whoever passes clicks on has to hear of it");
+        assert_eq!((go(&mut l, version(4)), l[0].version), (Some(false), 4));
         assert_eq!(go(&mut l, wire(DELETE, 7, 0, "")), Some(true));
         assert!(l.is_empty());
     }
