@@ -48,7 +48,7 @@ impl App {
         self.st.autostart = crate::install::autostart();
         self.dirty |= topic::VIEW;
         if done != crate::permanent::Outcome::Done {
-            self.say(tr("Permanent mode"), done.text());
+            self.say(tr("SmoothRust Shell"), done.text());
         }
         // The question of Windows has closed the settings. What comes next stands there.
         if !matches!(self.panel(), Some(What::Settings(_))) {

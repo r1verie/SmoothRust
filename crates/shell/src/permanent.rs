@@ -401,7 +401,7 @@ pub fn turn_on(sid: &str) -> Outcome {
     let r = Reg::real();
     match free(&r).and_then(|()| set_up(&r, sid)) {
         Ok(()) => {
-            log_install("Permanent mode configured.");
+            log_install("SmoothRust Shell configured.");
             Outcome::Done
         }
         Err(e) if e.code() == ERROR_ALREADY_ASSIGNED.to_hresult() => Outcome::Other,

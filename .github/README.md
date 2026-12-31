@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/written%20in-Rust-f07a5a" alt="Written in Rust">
   <a href="../LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-35d6b4" alt="GPL 3.0"></a>
 </p>
-<p align="center"><a href="#what-it-adds">What it adds</a> · <a href="#permanent-mode">Permanent mode</a> · <a href="#building-it">Building it</a> · <a href="#good-to-know">Good to know</a> · <a href="#credits">Credits</a></p>
+<p align="center"><a href="#what-it-adds">What it adds</a> · <a href="#smoothrust-shell">SmoothRust Shell</a> · <a href="#building-it">Building it</a> · <a href="#good-to-know">Good to know</a> · <a href="#credits">Credits</a></p>
 
 ![Quick settings, the home panel and Start above the bar](../docs/images/dark.webp)
 <sub>A picture from Smooth Desktop, whose look SmoothRust keeps.</sub>
@@ -44,10 +44,10 @@ The program still calls itself *Smooth Desktop*.
 - Chosen apps close on battery and open again on the charger.
 - Minimized apps can be kept quiet.
 
-## Permanent mode
+## SmoothRust Shell
 
-Normally Smooth Desktop runs on top of Windows Explorer, and everything is as before once you quit. With *Settings → General → Permanent mode* it becomes the shell of
-Windows instead: from the next sign-in on, Explorer is not started at all. This mode comes from Smooth Desktop. SmoothRust adds more ways back.
+Normally Smooth Desktop runs on top of Windows Explorer, and everything is as before once you quit. With *Settings → General → SmoothRust Shell* it becomes the shell of
+Windows instead: from the next sign-in on, Explorer is not started at all. It comes from Smooth Desktop, where it is called *Permanent mode*. SmoothRust adds more ways back.
 
 **If anything goes wrong, one of these brings Explorer back:**
 
@@ -66,7 +66,7 @@ again, and if the bar keeps crashing, Explorer comes back.
 Virtual desktops and <kbd>Win</kbd>+<kbd>Tab</kbd> belong to Explorer and are missing in this mode.
 
 > [!WARNING]
-> Permanent mode replaces a central part of Windows and is still young. Save your work and try a way back before you rely on it.
+> SmoothRust Shell replaces a central part of Windows and is still young. Save your work and try a way back before you rely on it.
 
 ## Building it
 

@@ -352,9 +352,9 @@ fn back(why: Why) {
     }
     smooth_core::i18n::set_language(util::system_look().language);
     let text = match why {
-        Why::Unanswered => own("Nobody chose to keep Smooth Desktop as the desktop of Windows, so Windows Explorer is back. Permanent mode is off."),
-        Why::Safe => own("Windows runs in Safe Mode, so Windows Explorer is back. Permanent mode is off. You can turn it on again in the settings of Smooth Desktop."),
-        _ => tr("Smooth Desktop did not work as the desktop of Windows, so Windows Explorer is back. Permanent mode is off."),
+        Why::Unanswered => own("Nobody chose to keep Smooth Desktop as the desktop of Windows, so Windows Explorer is back. SmoothRust Shell is off."),
+        Why::Safe => own("Windows runs in Safe Mode, so Windows Explorer is back. SmoothRust Shell is off. You can turn it on again in the settings of Smooth Desktop."),
+        _ => tr("Smooth Desktop did not work as the desktop of Windows, so Windows Explorer is back. SmoothRust Shell is off."),
     };
     let _ = unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(smooth_core::APP), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
 }
