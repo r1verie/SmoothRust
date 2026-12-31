@@ -195,7 +195,7 @@ pub(super) unsafe fn on_timer(h: HWND, wp: WPARAM) -> Option<LRESULT> {
             8 => {
                 if !RENAMING.load(Relaxed) && !desk::dragging() && put(ST.with_borrow(|st| st.list), LVM_GETEDITCONTROL, 0, 0) == 0 {
                     KillTimer(h, 8);
-                    if listing::desk_rows_changed() { reload(h); }
+                    if listing::desk_rows_changed() { listing::keep_icons(); reload(h); }
                 }
                 return Some(0);
             }

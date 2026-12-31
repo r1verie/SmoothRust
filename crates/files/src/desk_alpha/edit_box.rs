@@ -72,7 +72,7 @@ fn locate_in_lines(lines: &[WrapLine], idx: usize, prefer_next: bool) -> (usize,
 /// selection tint, and a caret placed from the same measurements as the glyphs. The native EDIT child
 /// cannot paint on the layered desktop surface, so the compositor draws all of this from its text and
 /// EM_GETSEL selection.
-pub(super) unsafe fn draw_edit_text(g: *mut GpGraphics, s: &str, r: RECT, sel_start: usize, sel_end: usize, accent: u32, caret_on: bool) {
+pub(super) unsafe fn draw_edit_text(g: *mut GpGraphics, s: &str, r: RECT, sel_start: usize, sel_end: usize, accent: u32, text: u32, caret_on: bool) {
     let pad_x = crate::ui::sc(8).max(6);
     let pad_y = crate::ui::sc(4).max(2);
     let max_w = (r.right - r.left - pad_x * 2).max(24);
@@ -127,7 +127,8 @@ pub(super) unsafe fn draw_edit_text(g: *mut GpGraphics, s: &str, r: RECT, sel_st
         let src = std::slice::from_raw_parts(bits as *const u32, (bw * bh) as usize);
         let mut px: Vec<u32> = src.iter().map(|&p| {
             let a = ((p & 0xFF) + ((p >> 8) & 0xFF) + ((p >> 16) & 0xFF) + 1) / 3;
-            (a << 24) | (a << 16) | (a << 8) | a // premultiplied white
+            let of = |shift: u32| ((text >> shift) & 0xFF) * a / 255;
+            (a << 24) | (of(0) << 16) | (of(8) << 8) | of(16) // premultiplied; a COLORREF has red lowest
         }).collect();
         let mut gp: *mut GpBitmap = ptr::null_mut();
         if GdipCreateBitmapFromScan0(bw, bh, bw * 4, PX_PARGB, px.as_mut_ptr() as *mut u8, &mut gp) == 0 && !gp.is_null() {
@@ -147,7 +148,7 @@ pub(super) unsafe fn draw_edit_text(g: *mut GpGraphics, s: &str, r: RECT, sel_st
             let bar_w = ((layout.line_h as f32 * 0.09).round() as i32).max(2);
             let y = text_top + li as i32 * layout.line_h;
             let mut caret_br: *mut GpSolidFill = ptr::null_mut();
-            if GdipCreateSolidFill(0xFFFF_FFFF, &mut caret_br) == 0 && !caret_br.is_null() {
+            if GdipCreateSolidFill(crate::desk_icons::argb(255, text), &mut caret_br) == 0 && !caret_br.is_null() {
                 GdipFillRectangleI(g, caret_br as *mut GpBrush, caret_x, y + 2, bar_w, (layout.line_h - 4).max(1));
                 GdipDeleteBrush(caret_br as *mut GpBrush);
             }

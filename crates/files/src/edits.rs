@@ -62,7 +62,7 @@ pub(super) unsafe extern "system" fn label_proc(h: HWND, m: u32, wp: WPARAM, lp:
         }
         if m == WM_CHAR && wp == CTRL_BACKSPACE {
             delete_word(h);
-            if desk() { desk_alpha::request_render(ST.with_borrow(|st| st.list)); }
+            if desk() { desk_alpha::fit(h); desk_alpha::request_render(ST.with_borrow(|st| st.list)); }
             return 0;
         }
         if m == WM_LABEL_FULL {
@@ -70,12 +70,14 @@ pub(super) unsafe extern "system" fn label_proc(h: HWND, m: u32, wp: WPARAM, lp:
             let (name, sel) = wm::LABEL_FULL.take(wp);
             SetWindowTextW(h, name.as_ptr());
             SendMessageW(h, EM_SETSEL, 0, sel as isize);
+            if desk() { desk_alpha::fit(h); }
             return 1;
         }
         let old = std::mem::transmute::<isize, WNDPROC>(LABEL_OLD.load(std::sync::atomic::Ordering::Relaxed));
         let r = ui::rename_box::message(h, m, wp, &|m, wp, lp| CallWindowProcW(old, h, m, wp, lp), lp);
         if desk() && (matches!(m, WM_CHAR | WM_KEYDOWN | WM_KEYUP | WM_PASTE | WM_CUT | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_MOUSEMOVE) || m == 0x00B1 /* EM_SETSEL */) {
             HideCaret(h);
+            if matches!(m, WM_CHAR | WM_KEYDOWN | WM_PASTE | WM_CUT) { desk_alpha::fit(h); }
             desk_alpha::reset_blink();
             desk_alpha::request_render(ST.with_borrow(|st| st.list));
         }

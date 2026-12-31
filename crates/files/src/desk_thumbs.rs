@@ -47,6 +47,13 @@ pub(crate) fn get(path: &Path, px: i32) -> *mut GpBitmap {
 /// Drops every picture (a new listing, a rename, or a desktop icon size change).
 pub(crate) fn reset() { CACHE.with_borrow_mut(|m| m.clear()); }
 
+/// Runs `reset`, but the pictures of `paths` stay.
+pub(crate) fn keeping(paths: Vec<PathBuf>, reset: impl FnOnce()) {
+    let mut had = CACHE.with_borrow_mut(std::mem::take);
+    reset();
+    CACHE.with_borrow_mut(|m| m.extend(paths.into_iter().filter_map(|p| had.remove_entry(&p)).filter(|(_, e)| matches!(e, Entry::Ready(_)))));
+}
+
 /// Makes sure `path`'s picture at `px` has been asked for. A cache hit is cheap; Shell COM runs on the loader threads.
 pub(crate) unsafe fn ensure(list: *mut c_void, path: &Path, px: i32) {
     if crate::icons_only::on() || px <= 0 { return; }

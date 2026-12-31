@@ -124,8 +124,6 @@ fn rect_union(a: RECT, b: RECT) -> RECT {
     if rect_empty(a) { b } else if rect_empty(b) { a } else { RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) } }
 }
 
-fn label_lines(_selected: bool) -> u8 { 2 }
-
 fn tile_width(icon: i32, cell: i32) -> i32 {
     // At custom sizes below Small the label still has a full column.
     if icon < crate::ui::sc(32) { return (cell - crate::ui::sc(2)).max(icon); }
@@ -215,7 +213,7 @@ mod rename;
 mod render;
 pub use label::{clear_label_cache, set_live, invalidate_wallpaper, request_render, set_drag_ghost, attach};
 pub(crate) use font::{label_font_px, label_max_width, wrap_label};
-pub(crate) use rename::{begin_rename, reset_blink};
+pub(crate) use rename::{begin_rename, fit, reset_blink};
 #[cfg(test)]
 use font::font_family_candidates;
 #[cfg(test)]
@@ -373,13 +371,13 @@ mod tests {
     }
 
     #[test]
-    fn selection_keeps_the_same_wrapping() {
+    fn a_long_name_is_cut_until_it_is_shown_whole() {
         let measure = |s: &str| s.chars().count() as i32 * 10;
-        let wrap = |sel| wrap_label("abcdefghijklmnopqrstuvwx", 50, label_lines(sel) as usize, &measure);
-        assert_eq!(wrap(false).len(), 2);
-        assert_eq!(wrap(true), wrap(false));
-        assert!(wrap(true).last().unwrap().ends_with('…'));
-        let h = 19 * wrap(true).len() as i32;
+        let wrap = |lines| wrap_label("abcdefghijklmnopqrstuvwx", 50, lines, &measure);
+        assert_eq!(wrap(2).len(), 2);
+        assert!(wrap(2).last().unwrap().ends_with('…'));
+        assert_eq!(wrap(u8::MAX as usize).concat(), "abcdefghijklmnopqrstuvwx");
+        let h = 19 * wrap(2).len() as i32;
         let (tile, _, top) = compute_tile_rect(70, 10, 50, 138, h, 6, 5, 6, 1920, 1080);
         assert_eq!(tile.bottom, top + h + 6);
     }

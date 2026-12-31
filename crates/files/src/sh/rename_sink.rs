@@ -85,4 +85,26 @@ mod tests {
         assert_eq!(result(Outcome::Done, "a.txt", Some((COPYENGINE_E_USER_CANCELLED, None))), (Outcome::Cancelled, None));
         assert_eq!(result(Outcome::Cancelled, "a.txt", None), (Outcome::Cancelled, None));
     }
+
+    /// How long Windows takes, in the folder of SMOOTH_RENAME_DIR.
+    #[test]
+    #[ignore]
+    fn time_a_rename() {
+        unsafe { OleInitialize(None).unwrap() };
+        let d = PathBuf::from(std::env::var("SMOOTH_RENAME_DIR").unwrap()).join("rename-timing");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("n0.txt"), "x").unwrap();
+        fs::create_dir_all(d.join("d0")).unwrap();
+        for (kind, ext) in [("n", ".txt"), ("d", "")] {
+            for i in 0..5 {
+                let t = std::time::Instant::now();
+                let r = rename_with(std::ptr::null_mut(), &d.join(format!("{kind}{i}{ext}")), &format!("{kind}{}{ext}", i + 1), FOF_ALLOWUNDO | FOF_SILENT);
+                eprintln!("shell {kind} {:?} {:?}", t.elapsed(), r.0);
+            }
+            let t = std::time::Instant::now();
+            fs::rename(d.join(format!("{kind}5{ext}")), d.join(format!("{kind}6{ext}"))).unwrap();
+            eprintln!("plain {kind} {:?}", t.elapsed());
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
 }

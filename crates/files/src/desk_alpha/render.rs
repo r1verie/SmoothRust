@@ -55,6 +55,8 @@ unsafe fn refresh_layout(list: HWND, cw: i32, ch: i32) {
     };
 
     let mut items = Vec::with_capacity(count);
+    // As in Windows, the one that is selected shows all of its name.
+    let one = SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0) == 1;
     for i in 0..count {
         let mut ri = RECT { left: LVIR_ICON as i32, ..std::mem::zeroed() };
         let (cx, iy) = if !compact && SendMessageW(list, LVM_GETITEMRECT, i, &mut ri as *mut _ as isize) != 0 && ri.right > ri.left {
@@ -72,9 +74,10 @@ unsafe fn refresh_layout(list: HWND, cw: i32, ch: i32) {
         let available = (sp >> 16) as i32 - icon_px - pad_top - gap - pad_bot - 2;
         let measure = |lines| ensure_label(name, max_lbl_w, font_px, lines)
             .map_or_else(|| font_px.ceil() as i32, |(_, _, _, height, _)| height);
-        let mut lines = if compact { 1 } else { label_lines(sel) };
+        let whole = sel && one;
+        let mut lines = if whole { u8::MAX } else if compact { 1 } else { 2 };
         let mut text_h = measure(lines);
-        if text_h > available {
+        if text_h > available && !whole {
             lines = 1;
             text_h = measure(lines);
         }
@@ -182,7 +185,7 @@ pub(super) unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: 
     let need_full = dirty_opt.is_none() || SURFACE_DIRTY.get() || items_stale || !SURFACE.with(|s| s.try_borrow().is_ok_and(|s| s.ready && s.w == cw && s.h == ch)) || STATE.with_borrow(|s| s.cw != cw || s.ch != ch);
     if need_full { refresh_layout(list, cw, ch); }
 
-    let edit_hwnd = if live { SendMessageW(list, LVM_GETEDITCONTROL, 0, 0) as HWND } else { ptr::null_mut() };
+    let edit_hwnd = SendMessageW(list, LVM_GETEDITCONTROL, 0, 0) as HWND;
     let edit_live = !edit_hwnd.is_null() && IsWindowVisible(edit_hwnd) != 0; if edit_live { blink_start(list); } else { blink_stop(list); }
     let edit_snap = edit_live.then(|| {
         let n = GetWindowTextLengthW(edit_hwnd).max(0) as usize;
@@ -191,13 +194,14 @@ pub(super) unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: 
         let txt = String::from_utf16_lossy(&tb[..n]);
         let (mut s0, mut s1) = (0u32, 0u32); SendMessageW(edit_hwnd, EM_GETSEL, &mut s0 as *mut u32 as usize, &mut s1 as *mut u32 as isize);
         // Keep the native EDIT on the box wrapped like the labels: the list view can shift it while typing.
-        let br = match box_for_text(&txt) {
+        let br = match box_for_text(edit_hwnd, &txt) {
             Some(er) => {
                 let mut wr: RECT = std::mem::zeroed();
                 if GetWindowRect(edit_hwnd, &mut wr) != 0 {
                     let (mut tl, mut rb) = (POINT { x: wr.left, y: wr.top }, POINT { x: wr.right, y: wr.bottom });
                     ScreenToClient(list, &mut tl); ScreenToClient(list, &mut rb);
                     if tl.x != er.left || tl.y != er.top || rb.x != er.right || rb.y != er.bottom {
+                        crate::ui::EDIT_RECT.set(er); // what the box is held to
                         SetWindowPos(edit_hwnd, ptr::null_mut(), er.left, er.top, er.right - er.left, er.bottom - er.top, SWP_NOZORDER | SWP_NOACTIVATE);
                     }
                 }
@@ -260,14 +264,19 @@ pub(super) unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: 
                 // Draw expanded labels over the neighbouring rows, without disturbing index order.
                 for it in items.iter().filter(|it| !it.sel).chain(items.iter().filter(|it| it.sel)) {
                     if !rects_intersect(rect_inflate(it.tile, 6), eff) { continue; }
+                    // Its height is that of the name it had: while another is typed it ends behind the name box.
+                    let tile = match &edit_snap {
+                        Some((br, ..)) if ui::EDIT_ROW.get() == it.idx as isize => RECT { bottom: br.bottom - 1, ..it.tile },
+                        _ => it.tile,
+                    };
                     let is_hot = hot == it.idx as isize;
-                    if it.drop_lit { draw_rounded_rect(g, it.tile, rad, argb(96, accent), Some((argb(215, accent), 1.5))); }
-                    else if it.sel && is_hot { draw_rounded_rect(g, it.tile, rad, 0x3DFF_FFFF, Some((0x70FF_FFFF, 1.0))); }
+                    if it.drop_lit { draw_rounded_rect(g, tile, rad, argb(96, accent), Some((argb(215, accent), 1.5))); }
+                    else if it.sel && is_hot { draw_rounded_rect(g, tile, rad, 0x3DFF_FFFF, Some((0x70FF_FFFF, 1.0))); }
                     else if it.sel && icon_px < ui::sc(32) {
-                        draw_rounded_rect(g, it.tile, rad, 0x24FF_FFFF, Some((0x1800_0000, 1.0)));
+                        draw_rounded_rect(g, tile, rad, 0x24FF_FFFF, Some((0x1800_0000, 1.0)));
                     }
-                    else if it.sel { draw_rounded_rect(g, it.tile, rad, 0x2AFF_FFFF, Some((0x48FF_FFFF, 1.0))); }
-                    else if is_hot { draw_rounded_rect(g, it.tile, rad, 0x16FF_FFFF, Some((0x26FF_FFFF, 1.0))); }
+                    else if it.sel { draw_rounded_rect(g, tile, rad, 0x2AFF_FFFF, Some((0x48FF_FFFF, 1.0))); }
+                    else if is_hot { draw_rounded_rect(g, tile, rad, 0x16FF_FFFF, Some((0x26FF_FFFF, 1.0))); }
 
                     let (ix, iy) = (it.cx - icon_px / 2, it.iy);
                     let gp_thumb = it.thumb_path.as_ref().map_or(ptr::null_mut(), |p| crate::desk_thumbs::get(p, icon_px));
@@ -280,7 +289,7 @@ pub(super) unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: 
                         GdipDrawImageRectI(g, gp_icon as *mut GpImage, ix, iy, icon_px, icon_px);
                         if it.link { draw_link_arrow(g, ix, iy, icon_px, false); }
                     }
-                    if it.clip == crate::clipcue::COPY { draw_rounded_rect(g, it.tile, rad, 0, Some((argb(150, accent), 1.0))); } // copied: a thin accent outline
+                    if it.clip == crate::clipcue::COPY { draw_rounded_rect(g, tile, rad, 0, Some((argb(150, accent), 1.0))); } // copied: a thin accent outline
                     if !(edit_snap.is_some() && it.sel) {
                         if let Some((lbl, lw, lh, _, pad)) = ensure_label(&it.name, it.max_lbl_w, font_px, it.lines) {
                             GdipDrawImageRectI(g, lbl as *mut GpImage, it.cx - lw / 2, it.lbl_top - pad, lw, lh);
@@ -293,8 +302,8 @@ pub(super) unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: 
                 }
                 if let Some(ghost) = &drag_ghost { draw_ghost(g, ghost, &items, icon_px, font_px, accent); }
                 if let Some((br, ref txt, s0, s1)) = edit_snap {
-                    draw_rounded_rect(g, br, 3.0, 0xEE1E_1E1E, Some((argb(235, accent), 1.5)));
-                    draw_edit_text(g, txt, br, s0, s1, accent, blink_on());
+                    draw_rounded_rect(g, br, 3.0, argb(255, ui::pill()), Some((argb(255, accent), 1.5)));
+                    draw_edit_text(g, txt, br, s0, s1, accent, ui::pal().text, blink_on());
                 }
                 GdipResetClip(g); GdipDeleteGraphics(g);
             }

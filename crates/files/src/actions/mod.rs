@@ -164,7 +164,7 @@ pub(super) fn new_entry_with(dir: &PathBuf, base: &str, folder: bool, mut fill: 
 pub(super) fn create_entry(h: HWND, dir: &PathBuf, folder: bool) {
     let base = if folder { new_folder_label() } else { new_text_name() };
     match new_entry(dir, base, folder) {
-        Ok(name) => if name.is_some() { reload_then(h, || rename_new(name)) },
+        Ok(name) => if name.is_some() { crate::listing::keep_icons(); reload_then(h, || rename_new(name)) },
         Err(e) => warn(h, &e),
     }
 }

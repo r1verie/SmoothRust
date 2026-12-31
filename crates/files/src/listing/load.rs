@@ -94,6 +94,24 @@ fn show(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTime>, rows: Vec<Ro
     load_rows(h, dir, seen, rows, quiet);
 }
 
+thread_local!(static KEEP_ICONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// The next reload of the desktop is for a file that came, went or changed: the icons of the others stay. Asking Windows for all
+/// of them again takes a moment, each time. Not said for Refresh, which is there to have them anew.
+pub(crate) fn keep_icons() { if desk() { KEEP_ICONS.set(true); } }
+
+/// Gives rows that did not change the icon they had; returns their names.
+fn carry_icons(old: &[Row], fresh: &mut [Row]) -> Vec<String> {
+    let had: std::collections::HashMap<&str, &Row> = old.iter().filter(|r| !r.hdr && r.icon >= 0).map(|r| (r.name.as_str(), r)).collect();
+    let mut kept = vec![];
+    for r in fresh.iter_mut().filter(|r| !r.hdr) {
+        let Some(o) = had.get(r.name.as_str()).filter(|o| (o.dir, o.size, o.time) == (r.dir, r.size, r.time)) else { continue };
+        if r.icon < 0 { r.icon = o.icon; }
+        kept.push(r.name.clone());
+    }
+    kept
+}
+
 pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTime>, mut rows: Vec<Row>, network_refresh: bool) {
     super::reader::loaded();
     let from = cur_dir(); // going up from it selects the folder we were in (#879)
@@ -118,6 +136,9 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
     // listing's number was dropped on arrival while its row stayed "asked", blank until Refresh
     if same && thumbs && !desk() && old_active == ST.with_borrow(|st| if grouped_icons { st.glist } else { st.main_list }) {
         pictures::keep(&mut rows);
+    } else if KEEP_ICONS.take() && same && desk() {
+        let kept = ST.with_borrow(|st| carry_icons(&st.rows, &mut rows));
+        crate::desk_thumbs::keeping(kept.iter().map(|n| dir.join(n)).collect(), reset_thumbs);
     } else {
         reset_thumbs();
     }
@@ -185,6 +206,31 @@ fn came_from_names_the_child_we_left() {
     assert_eq!(of(r"C:\a\b\c", r"C:\a").as_deref(), Some("b"));
     assert_eq!(of(r"C:\a", r"C:\a"), None);
     assert_eq!(of(r"C:\a", r"C:\a\b"), None);
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_row_that_did_not_change_keeps_its_icon() {
+    let row = |name: &str, time: u64, icon: i32| Row { display_date: None, name: name.into(), dir: false, size: 10, time, icon, thumb: -2, hdr: false, grp: 0 };
+    let old = [row("a.lnk", 5, 40), row("b.lnk", 6, 41), row("c.lnk", 7, -1)];
+    let mut fresh = [row("a.lnk", 5, -1), row("b.lnk", 9, -1), row("c.lnk", 7, -1), row("new.lnk", 5, -1)];
+    assert_eq!(carry_icons(&old, &mut fresh), ["a.lnk"]);
+    assert_eq!(fresh.map(|r| r.icon), [40, -1, -1, -1]);
+}
+
+/// How long the icons of the desktop take, as after each change before; reads only.
+#[cfg(test)]
+#[test]
+#[ignore]
+fn time_the_icons_of_the_desktop() {
+    unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
+    let dir = PathBuf::from(std::env::var("SMOOTH_ICON_DIR").unwrap());
+    let files: Vec<(PathBuf, bool)> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| (e.path(), e.path().is_dir())).collect();
+    for _ in 0..3 {
+        let t = std::time::Instant::now();
+        for (p, d) in &files { icon_of(p, *d); }
+        eprintln!("{} icons {:?}", files.len(), t.elapsed());
+    }
 }
 
 #[cfg(test)]

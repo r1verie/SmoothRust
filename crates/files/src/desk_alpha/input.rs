@@ -177,7 +177,16 @@ unsafe fn apply_item_sel(list: HWND, mut want_fn: impl FnMut(&ItemLayout) -> boo
 
 pub(super) unsafe extern "system" fn desk_list_sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
     let pt = POINT { x: (lp & 0xFFFF) as i16 as i32, y: ((lp >> 16) & 0xFFFF) as i16 as i32 };
+    if matches!(m, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEMOVE) && GetCapture() != h {
+        if let Some((edit, lp)) = super::rename::edit_at(h, pt) { return SendMessageW(edit, m, wp, lp); }
+    }
     match m {
+        WM_SETCURSOR if (lp & 0xFFFF) as u32 == HTCLIENT => {
+            let mut at = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut at);
+            ScreenToClient(h, &mut at);
+            if super::rename::edit_at(h, at).is_some() { SetCursor(LoadCursorW(ptr::null_mut(), IDC_IBEAM)); return 1; }
+        }
         WM_NCCALCSIZE => return 0, // desktop icon view spans the full virtual screen; never reserve scrollbar non-client strips
         WM_STYLECHANGING if wp == GWL_STYLE as usize => {
             let ss = &mut *(lp as *mut STYLESTRUCT);
@@ -218,7 +227,7 @@ pub(super) unsafe extern "system" fn desk_list_sub(h: HWND, m: u32, wp: WPARAM, 
                 if let Some(hr) = STATE.with_borrow_mut(|s| { let old = s.hot; s.marquee = Some((pt, pt)); s.marquee_base = base; s.hot = -1; s.items.iter().find(|it| it.idx as isize == old).map(|it| rect_inflate(it.tile, 6)) }) {
                     dirty = rect_union(dirty, hr);
                 }
-                if !rect_empty(dirty) { render_core(h, Some(dirty), None); }
+                if !rect_empty(dirty) { render_core(h, None, None); } // all: a name shown whole is short again
                 return 0;
             }
             if native_hit(h, pt) == hit {
@@ -274,6 +283,7 @@ pub(super) unsafe extern "system" fn desk_list_sub(h: HWND, m: u32, wp: WPARAM, 
         WM_LBUTTONUP | WM_CAPTURECHANGED => {
             if let Some((a, b)) = STATE.with_borrow_mut(|s| { s.marquee_base.clear(); s.marquee.take() }) {
                 if m == WM_LBUTTONUP && GetCapture() == h { ReleaseCapture(); }
+                request_render(h);
                 render_core(h, Some(rect_inflate(norm_rect(a, b), 4)), None);
                 return 0;
             }
