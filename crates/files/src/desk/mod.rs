@@ -12,6 +12,7 @@ pub const SPAWN_WORKERW: u32 = 0x052C; // what wallpaper apps send to "Progman" 
 pub const LIST_VIEW: u32 = LVS_ICON | LVS_NOSCROLL | WS_CLIPCHILDREN;
 
 struct DragItem {
+    row: usize,
     cell: (i32, i32),
     icon: (i32, i32),
     sys_idx: i32,

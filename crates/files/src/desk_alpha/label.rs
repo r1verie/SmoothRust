@@ -171,25 +171,30 @@ pub unsafe fn request_render(list: HWND) {
     }
 }
 
-pub(super) fn drag_ghost_bounds(g: &DragGhost, px: i32) -> Option<RECT> {
+pub(super) fn drag_ghost_bounds(g: &DragGhost, px: i32, items: &[ItemLayout]) -> Option<RECT> {
     let mut bounds = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     for icon in &g.icons {
         let r = RECT { left: icon.x - 2, top: icon.y - 2, right: icon.x + px + 2, bottom: icon.y + px + 2 };
         bounds = rect_union(bounds, r);
+        // With the name under it, and the shadow of that.
+        if let Some((it, dx, dy)) = icon.origin(items, px) {
+            let t = it.tile;
+            bounds = rect_union(bounds, rect_inflate(RECT { left: t.left + dx, top: t.top + dy, right: t.right + dx, bottom: t.bottom + dy }, 8));
+        }
     }
     if let Some([left, top, right, bottom]) = g.insert { bounds = rect_union(bounds, RECT { left, top, right, bottom }); }
     (!rect_empty(bounds)).then_some(bounds)
 }
 
 pub unsafe fn set_drag_ghost(list: HWND, ghost: Option<DragGhost>) {
-    let px = STATE.with_borrow(|s| s.icon_px.max(1));
+    let (px, items) = STATE.with_borrow(|s| (s.icon_px.max(1), Rc::clone(&s.items)));
     let same = STATE.with_borrow(|s| s.drag_ghost == ghost);
     if same { return; }
-    let new_rect = ghost.as_ref().and_then(|g| drag_ghost_bounds(g, px));
+    let new_rect = ghost.as_ref().and_then(|g| drag_ghost_bounds(g, px, &items));
     let old = STATE.with_borrow_mut(|s| std::mem::replace(&mut s.drag_ghost, ghost));
     let mut dirty = new_rect.unwrap_or(RECT { left: 0, top: 0, right: 0, bottom: 0 });
     if let Some(g) = old {
-        if let Some(r) = drag_ghost_bounds(&g, px) { dirty = rect_union(dirty, r); }
+        if let Some(r) = drag_ghost_bounds(&g, px, &items) { dirty = rect_union(dirty, r); }
     }
     if !rect_empty(dirty) { render_core(list, Some(dirty), None); }
 }

@@ -56,10 +56,20 @@ struct ItemLayout { idx: usize, name: String, sys_idx: i32, link: bool, thumb_pa
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DragGhostIcon {
+    /// The icon it is the picture of, for its name and its thumbnail.
+    pub row: usize,
     pub sys_idx: i32,
     pub link: bool,
     pub x: i32,
     pub y: i32,
+}
+
+impl DragGhostIcon {
+    /// The icon as it stands on the desktop, and how far from there this picture of it is.
+    fn origin<'a>(&self, items: &'a [ItemLayout], px: i32) -> Option<(&'a ItemLayout, i32, i32)> {
+        let it = items.get(self.row).filter(|it| it.idx == self.row)?;
+        Some((it, self.x - (it.cx - px / 2), self.y - it.iy))
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -218,6 +228,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_dragged_icon_has_its_name_and_stays_inside_its_bounds() {
+        const W: i32 = 320;
+        const H: i32 = 200;
+        unsafe {
+            let (mut tok, mut inp): (usize, GdiplusStartupInput) = (0, std::mem::zeroed());
+            inp.GdiplusVersion = 1;
+            assert_eq!(GdiplusStartup(&mut tok, &inp, ptr::null_mut()), 0);
+            let items = [ItemLayout {
+                idx: 0, name: "fewafawe".into(), sys_idx: 3, link: false, thumb_path: None, cx: 50, iy: 10, lbl_top: 63, max_lbl_w: 80, lines: 2,
+                tile: RECT { left: 8, top: 4, right: 92, bottom: 84 }, sel: true, drop_lit: false, clip: 0,
+            }];
+            let ghost = DragGhost { icons: vec![DragGhostIcon { row: 0, sys_idx: 3, link: false, x: 200, y: 90 }], insert: None };
+            let _ = crate::desk_icons::ensure_cached(3, 48);
+            let mut buf = vec![0u32; (W * H) as usize];
+            let (mut bmp, mut g) = (ptr::null_mut(), ptr::null_mut());
+            assert_eq!(GdipCreateBitmapFromScan0(W, H, W * 4, PX_PARGB, buf.as_mut_ptr() as *mut u8, &mut bmp), 0);
+            assert_eq!(GdipGetImageGraphicsContext(bmp as *mut GpImage, &mut g), 0);
+            render::draw_ghost(g, &ghost, &items, 48, 12.0, 0);
+            GdipDeleteGraphics(g);
+            GdipDisposeImage(bmp as *mut GpImage);
+            if let Some(out) = std::env::var("SMOOTH_GHOST_OUT").ok() {
+                std::fs::write(out, buf.iter().flat_map(|p| p.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+            }
+            let r = drag_ghost_bounds(&ghost, 48, &items).unwrap();
+            let drawn: Vec<(i32, i32)> = (0..W * H).filter(|&i| buf[i as usize] >> 24 != 0).map(|i| (i % W, i / W)).collect();
+            assert!(drawn.iter().any(|&(_, y)| y > 90 + 48 + 5), "the name");
+            assert!(drawn.iter().all(|&(x, y)| x >= r.left && x < r.right && y >= r.top && y < r.bottom), "outside of {:?}", (r.left, r.top, r.right, r.bottom));
+        }
+    }
+
+    #[test]
     fn label_wrap_breaks_cjk_and_words_and_ellipsizes() {
         let measure = |s: &str| s.chars().count() as i32 * 10;
         // CJK breaks between characters
@@ -254,14 +295,14 @@ mod tests {
     #[test]
     fn drag_ghost_bounds_cover_every_preview_icon() {
         let ghost = DragGhost { icons: vec![
-            DragGhostIcon { sys_idx: 1, link: false, x: 100, y: 100 },
-            DragGhostIcon { sys_idx: 2, link: false, x: 300, y: 50 },
+            DragGhostIcon { row: 0, sys_idx: 1, link: false, x: 100, y: 100 },
+            DragGhostIcon { row: 1, sys_idx: 2, link: false, x: 300, y: 50 },
         ], insert: None };
-        let r = drag_ghost_bounds(&ghost, 48).unwrap();
+        let r = drag_ghost_bounds(&ghost, 48, &[]).unwrap();
         assert!(r.left <= 98 && r.top <= 48);
         assert!(r.right >= 350 && r.bottom >= 150);
-        assert!(drag_ghost_bounds(&DragGhost { icons: vec![], insert: None }, 48).is_none());
-        let b = drag_ghost_bounds(&DragGhost { icons: vec![], insert: Some([1, 2, 30, 8]) }, 48).unwrap();
+        assert!(drag_ghost_bounds(&DragGhost { icons: vec![], insert: None }, 48, &[]).is_none());
+        let b = drag_ghost_bounds(&DragGhost { icons: vec![], insert: Some([1, 2, 30, 8]) }, 48, &[]).unwrap();
         assert!(b.left <= 1 && b.top <= 2 && b.right >= 30 && b.bottom >= 8);
     }
 

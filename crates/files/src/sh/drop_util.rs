@@ -1,7 +1,34 @@
 use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
-use windows::{core::*, Win32::{Foundation::*, System::{Com::*, DataExchange::RegisterClipboardFormatW, Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE}, Ole::*, SystemServices::{MK_RBUTTON, MODIFIERKEYS_FLAGS}}, UI::{Shell::*, WindowsAndMessaging::*}}};
+use windows::{core::*, Win32::{Foundation::*, System::{Com::*, DataExchange::RegisterClipboardFormatW, Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE}, Ole::*, SystemServices::{MK_LBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS}}, UI::{Shell::*, WindowsAndMessaging::*}}};
 use super::clip::ui;
 use winrust_common::t;
+
+/// For icons of the desktop, which draw their own picture. `SHDoDragDrop` without a picture has Windows 11 make one: a big
+/// white box over ours.
+#[implement(IDropSource)]
+struct PlainDropSource;
+
+impl IDropSource_Impl for PlainDropSource_Impl {
+    fn QueryContinueDrag(&self, escape_pressed: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+        if escape_pressed.as_bool() { DRAGDROP_S_CANCEL }
+        else if !keys.contains(MK_LBUTTON) && !keys.contains(MK_RBUTTON) { DRAGDROP_S_DROP }
+        else { S_OK }
+    }
+    /// The pointer OLE has for a move is an arrow with a small dotted box under it. The icon is there already, so that it moves
+    /// can be seen. The others say something: a copy, a shortcut, not here.
+    fn GiveFeedback(&self, effect: DROPEFFECT) -> HRESULT {
+        if !plain_pointer(effect) { return DRAGDROP_S_USEDEFAULTCURSORS; }
+        unsafe { if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) { SetCursor(Some(arrow)); } }
+        S_OK
+    }
+}
+
+fn plain_pointer(effect: DROPEFFECT) -> bool { effect.0 & !DROPEFFECT_SCROLL.0 == DROPEFFECT_MOVE.0 }
+#[test]
+fn only_a_move_has_the_plain_pointer() {
+    assert!(plain_pointer(DROPEFFECT_MOVE) && plain_pointer(DROPEFFECT_MOVE | DROPEFFECT_SCROLL));
+    assert!(![DROPEFFECT_NONE, DROPEFFECT_COPY, DROPEFFECT_LINK].into_iter().any(plain_pointer));
+}
 
 /// Starts an OLE drag of `paths`. A non-null `list` supplies the shell's default drag image; desktop icon drags
 /// pass null and draw their own live, snapped target preview.
@@ -9,12 +36,16 @@ pub fn drag(h: *mut c_void, list: *mut c_void, paths: &[PathBuf]) -> Result<()> 
     unsafe {
         let hwnd = HWND(h);
         let data = drag_data(hwnd, paths)?;
-        if !list.is_null() {
-            if let Ok(helper) = CoCreateInstance::<_, IDragSourceHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) {
-                let _ = helper.InitializeFromWindow(Some(HWND(list)), None, &data);
-            }
+        let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+        if list.is_null() {
+            let source: IDropSource = PlainDropSource.into();
+            let mut effect = DROPEFFECT_NONE;
+            return DoDragDrop(&data, &source, allowed, &mut effect).ok();
         }
-        SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)?;
+        if let Ok(helper) = CoCreateInstance::<_, IDragSourceHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) {
+            let _ = helper.InitializeFromWindow(Some(HWND(list)), None, &data);
+        }
+        SHDoDragDrop(Some(hwnd), &data, None, allowed)?;
         Ok(())
     }
 }

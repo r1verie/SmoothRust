@@ -3,7 +3,10 @@ use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Ole::*, SystemSer
 use super::{fileop::{has_virtual_files, paste_data_object}, drop_util::{DropAt, handle_right_drop, hdrop_paths, takes_files, open_with_files, create_shortcut}};
 
 #[implement(IDropTarget)]
-struct DropT { main: isize, own: isize, dragged: std::cell::RefCell<Vec<PathBuf>>, pin: std::cell::Cell<bool>, pin_ok: std::cell::Cell<bool>, lit: std::cell::Cell<isize>, right: std::cell::Cell<bool>, helper: Option<IDropTargetHelper>, virtual_files: std::cell::Cell<bool>, data: std::cell::RefCell<Option<IDataObject>>, orig_desc: std::cell::RefCell<Option<Vec<u8>>>, desc_set: std::cell::Cell<bool> }
+struct DropT { main: isize, own: isize, dragged: std::cell::RefCell<Vec<PathBuf>>, pin: std::cell::Cell<bool>, pin_ok: std::cell::Cell<bool>, lit: std::cell::Cell<isize>, right: std::cell::Cell<bool>, helper: Option<IDropTargetHelper>, virtual_files: std::cell::Cell<bool>, data: std::cell::RefCell<Option<IDataObject>>, orig_desc: std::cell::RefCell<Option<Vec<u8>>>, desc_set: std::cell::Cell<bool>, helper_active: std::cell::Cell<bool> }
+
+/// Not while an icon of the desktop is over the desktop: that draws it itself, and there would be two pictures.
+fn should_use_drop_helper(desk_dragging: bool, on_desk_list: bool) -> bool { !(desk_dragging && on_desk_list) }
 
 pub(super) fn transfer(keys: MODIFIERKEYS_FLAGS, allowed: DROPEFFECT, paths: &[PathBuf], to: &std::path::Path) -> DROPEFFECT {
     DROPEFFECT(crate::drop_effect::choose(keys.0, allowed.0, paths, to))
@@ -112,6 +115,7 @@ impl DropT {
         };
     }
     fn notify_drop(&self, o: &Ref<'_, IDataObject>, pt: &POINTL, eff: DROPEFFECT) {
+        if !self.helper_active.replace(false) { return; }
         if let (Some(h), Ok(obj)) = (&self.helper, o.ok()) {
             let p = POINT { x: pt.x, y: pt.y };
             unsafe { let _ = h.Drop(obj, &p, eff); }
@@ -132,7 +136,9 @@ impl IDropTarget_Impl for DropT_Impl {
         self.right.set(k.contains(MK_RBUTTON));
         unsafe {
             self.offer(k, pt, e);
-            if let (Some(h), Ok(obj)) = (&self.helper, o.ok()) {
+            let on_desk_list = self.own == crate::ST.with_borrow(|st| st.list as isize);
+            self.helper_active.set(should_use_drop_helper(crate::desk::dragging(), on_desk_list));
+            if let (true, Some(h), Ok(obj)) = (self.helper_active.get(), &self.helper, o.ok()) {
                 let p = POINT { x: pt.x, y: pt.y };
                 let _ = h.DragEnter(HWND(self.own as *mut c_void), obj, &p, *e);
             }
@@ -146,7 +152,7 @@ impl IDropTarget_Impl for DropT_Impl {
         unsafe {
             self.offer(k, pt, e);
             self.sync_drop_hint();
-            if let Some(h) = &self.helper { let p = POINT { x: pt.x, y: pt.y }; let _ = h.DragOver(&p, *e); }
+            if let Some(h) = self.helper.as_ref().filter(|_| self.helper_active.get()) { let p = POINT { x: pt.x, y: pt.y }; let _ = h.DragOver(&p, *e); }
         }
         Ok(())
     }
@@ -157,7 +163,7 @@ impl IDropTarget_Impl for DropT_Impl {
             if self.own == list as isize { crate::desk::hide_preview_ghost(list); }
         }
         self.sync_drop_hint();
-        if let Some(h) = &self.helper { unsafe { let _ = h.DragLeave(); } }
+        if let Some(h) = self.helper.as_ref().filter(|_| self.helper_active.replace(false)) { unsafe { let _ = h.DragLeave(); } }
         Ok(())
     }
     fn Drop(&self, o: Ref<'_, IDataObject>, k: MODIFIERKEYS_FLAGS, pt: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
@@ -289,7 +295,12 @@ pub(super) fn restore_dropped(main: isize, paths: &[PathBuf], to: &Path) -> Resu
 
 pub fn register_drop(list: *mut c_void, main: isize) -> Result<()> {
     let helper = unsafe { CoCreateInstance::<_, IDropTargetHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok() };
-    let t: IDropTarget = DropT { main, own: list as isize, dragged: Default::default(), pin: Default::default(), pin_ok: Default::default(), lit: std::cell::Cell::new(-1), right: Default::default(), helper, virtual_files: Default::default(), data: Default::default(), orig_desc: Default::default(), desc_set: Default::default() }.into();
+    let t: IDropTarget = DropT { main, own: list as isize, dragged: Default::default(), pin: Default::default(), pin_ok: Default::default(), lit: std::cell::Cell::new(-1), right: Default::default(), helper, virtual_files: Default::default(), data: Default::default(), orig_desc: Default::default(), desc_set: Default::default(), helper_active: Default::default() }.into();
     unsafe { RegisterDragDrop(HWND(list), &t) }
 }
 
+#[test]
+fn only_an_icon_of_the_desktop_over_the_desktop_draws_itself() {
+    assert!(!should_use_drop_helper(true, true));
+    assert!(should_use_drop_helper(true, false) && should_use_drop_helper(false, true) && should_use_drop_helper(false, false));
+}

@@ -45,6 +45,7 @@ pub fn drag_preview_begin(list: HWND) {
     }
     let taken = (0..n).filter(|i| !selected.contains(i)).filter_map(|i| grid.cell(pos(list, i))).collect();
     let items = rows.into_iter().map(|row| DragItem {
+        row,
         cell: pos(list, row),
         icon: icon_top_left(list, row, px),
         sys_idx: row_icon(row),
@@ -89,7 +90,7 @@ pub(crate) fn drag_update_preview_at(at: (i32, i32)) {
             let x = item.icon.0 + dx;
             let y = item.icon.1 + dy;
             if item.sys_idx >= 0 {
-                icons.push(desk_alpha::DragGhostIcon { sys_idx: item.sys_idx, link: item.link, x, y });
+                icons.push(desk_alpha::DragGhostIcon { row: item.row, sys_idx: item.sys_idx, link: item.link, x, y });
             }
         }
         Some(desk_alpha::DragGhost { icons, insert: None })

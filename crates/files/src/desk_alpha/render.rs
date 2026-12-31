@@ -132,6 +132,36 @@ unsafe fn draw_faded(g: *mut GpGraphics, gp: *mut GpBitmap, x: i32, y: i32, px: 
     GdipDisposeImageAttributes(ia);
 }
 
+/// What is being dragged, with its name, see-through at the place where it would land.
+pub(super) unsafe fn draw_ghost(g: *mut GpGraphics, ghost: &DragGhost, items: &[ItemLayout], icon_px: i32, font_px: f32, accent: u32) {
+    let mut ia: *mut GpImageAttributes = ptr::null_mut();
+    if GdipCreateImageAttributes(&mut ia) == 0 && !ia.is_null() {
+        let cm = ColorMatrix { m: [1.0,0.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0,0.0, 0.0,0.0,1.0,0.0,0.0, 0.0,0.0,0.0,0.72,0.0, 0.0,0.0,0.0,0.0,1.0] };
+        GdipSetImageAttributesColorMatrix(ia, ColorAdjustTypeBitmap, 1, &cm, ptr::null(), ColorMatrixFlagsDefault);
+        for icon in ghost.icons.iter().rev() {
+            let from = icon.origin(items, icon_px);
+            let thumb = from.and_then(|(it, ..)| it.thumb_path.as_ref()).map_or(ptr::null_mut(), |p| crate::desk_thumbs::get(p, icon_px));
+            let gp = if thumb.is_null() { desk_icons::get_cached(icon.sys_idx, icon_px) } else { thumb };
+            if let Some((it, dx, dy)) = from {
+                if let Some((lbl, lw, lh, _, pad)) = ensure_label(&it.name, it.max_lbl_w, font_px, it.lines) {
+                    GdipDrawImageRectRectI(g, lbl as *mut GpImage, it.cx - lw / 2 + dx, it.lbl_top - pad + dy, lw, lh, 0, 0, lw, lh, UnitPixel, ia, 0, ptr::null_mut());
+                }
+            }
+            if !gp.is_null() {
+                GdipDrawImageRectRectI(g, gp as *mut GpImage, icon.x, icon.y, icon_px, icon_px, 0, 0, icon_px, icon_px, UnitPixel, ia, 0, ptr::null_mut());
+            }
+            if icon.link {
+                let arrow = crate::desk_arrow::get(icon_px);
+                if !arrow.is_null() {
+                    GdipDrawImageRectRectI(g, arrow as *mut GpImage, icon.x, icon.y, icon_px, icon_px, 0, 0, icon_px, icon_px, UnitPixel, ia, 0, ptr::null_mut());
+                }
+            }
+        }
+        GdipDisposeImageAttributes(ia);
+    }
+    if let Some([l, t, r, b]) = ghost.insert { draw_rounded_rect(g, RECT { left: l, top: t, right: r, bottom: b }, 3.0, argb(235, accent), Some((0xFFFFFFFF, 1.0))); }
+}
+
 pub(super) unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: Option<HDC>) {
     // Whatever path exits below, the posted WM_DESK_RENDER is handled here (or superseded by this synchronous render):
     // never leave `s.pending` latched. It is also cleared in WM_DESK_RENDER before calling us.
@@ -261,27 +291,7 @@ pub(super) unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: 
                     let mr = norm_rect(a, b);
                     if rects_intersect(rect_inflate(mr, 2), eff) { draw_crisp_marquee(g, mr, accent); }
                 }
-                if let Some(ghost) = &drag_ghost {
-                    let mut ia: *mut GpImageAttributes = ptr::null_mut();
-                    if GdipCreateImageAttributes(&mut ia) == 0 && !ia.is_null() {
-                        let cm = ColorMatrix { m: [1.0,0.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0,0.0, 0.0,0.0,1.0,0.0,0.0, 0.0,0.0,0.0,0.72,0.0, 0.0,0.0,0.0,0.0,1.0] };
-                        GdipSetImageAttributesColorMatrix(ia, ColorAdjustTypeBitmap, 1, &cm, ptr::null(), ColorMatrixFlagsDefault);
-                        for icon in ghost.icons.iter().rev() {
-                            let gp = desk_icons::get_cached(icon.sys_idx, icon_px);
-                            if !gp.is_null() {
-                                GdipDrawImageRectRectI(g, gp as *mut GpImage, icon.x, icon.y, icon_px, icon_px, 0, 0, icon_px, icon_px, UnitPixel, ia, 0, ptr::null_mut());
-                            }
-                            if icon.link {
-                                let arrow = crate::desk_arrow::get(icon_px);
-                                if !arrow.is_null() {
-                                    GdipDrawImageRectRectI(g, arrow as *mut GpImage, icon.x, icon.y, icon_px, icon_px, 0, 0, icon_px, icon_px, UnitPixel, ia, 0, ptr::null_mut());
-                                }
-                            }
-                        }
-                        GdipDisposeImageAttributes(ia);
-                    }
-                    if let Some([l, t, r, b]) = ghost.insert { draw_rounded_rect(g, RECT { left: l, top: t, right: r, bottom: b }, 3.0, argb(235, accent), Some((0xFFFFFFFF, 1.0))); }
-                }
+                if let Some(ghost) = &drag_ghost { draw_ghost(g, ghost, &items, icon_px, font_px, accent); }
                 if let Some((br, ref txt, s0, s1)) = edit_snap {
                     draw_rounded_rect(g, br, 3.0, 0xEE1E_1E1E, Some((argb(235, accent), 1.5)));
                     draw_edit_text(g, txt, br, s0, s1, accent, blink_on());
