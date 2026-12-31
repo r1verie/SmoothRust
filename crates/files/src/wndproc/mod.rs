@@ -91,6 +91,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                     follow_wallpaper(h);
                 } else if wp == SPI_SETWORKAREA as usize {
                     winrust_common::style::reload();
+                    crate::places::strips_told();
                     let list = ST.with_borrow(|st| st.list);
                     if !list.is_null() {
                         set_desktop_spacing(list);

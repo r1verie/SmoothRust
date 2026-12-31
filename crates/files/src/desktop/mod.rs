@@ -190,9 +190,21 @@ fn native_zoom_round_trip() {
     assert_eq!(native_preset(48, 32), 100);
     assert_eq!(native_preset(64, 32), 125);
 }
+/// What is known of the grid Windows had.
+#[derive(Clone, Copy)]
+enum Known {
+    /// Icon and cell in pixels.
+    Cell(i32, i32, i32),
+    /// The size of the icons if Windows has noted it, the columns and the rows. How big a cell is depends on the room there
+    /// is, and that changes: the bar comes up after the desktop.
+    Rows(Option<i32>, i32, i32),
+}
+/// The size of a cell where so many columns and rows share this room.
+fn cell_of(w: i32, h: i32, cols: i32, rows: i32) -> (i32, i32) { ((w.max(32) / cols).max(32), (h.max(32) / rows).max(32)) }
+
 pub(crate) fn windows_grid() -> Option<(i32, i32, i32)> {
-    static GRID: std::sync::OnceLock<Option<(i32, i32, i32)>> = std::sync::OnceLock::new();
-    let grid = *GRID.get_or_init(|| {
+    static KNOWN: std::sync::OnceLock<Option<Known>> = std::sync::OnceLock::new();
+    let known = *KNOWN.get_or_init(|| {
         let Ok(raw) = fs::read_to_string(desk::pos_file().with_file_name("windows-grid.txt")) else {
             // Existing Permanent installations may have no snapshot yet: match Windows' IconSize or IconLayouts grid dims.
             use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -209,24 +221,36 @@ pub(crate) fn windows_grid() -> Option<(i32, i32, i32)> {
                     &mut bytes,
                 );
                 let native_size = (status == 0 && (8..=512).contains(&size)).then_some(size);
-                if let Some((cols, rows)) = desk::windows_primary_grid() {
-                    let (left, right) = desk_sides();
-                    let w = (GetSystemMetrics(SM_CXSCREEN) - left - right).max(32);
-                    let h = (GetSystemMetrics(SM_CYSCREEN) - desk_top() - desk_bottom()).max(32);
-                    let (cx, cy) = ((w / cols).max(32), (h / rows).max(32));
-                    let icon = if cy <= 74 { ui::sc(32) } else if cy >= 108 { ui::sc(64) } else { ui::sc(48) };
-                    let size = native_size.unwrap_or(icon.max(16));
-                    return Some((size, cx.max(size), cy.max(size)));
-                }
-                return native_size.map(|size| (size, GetSystemMetrics(SM_CXICONSPACING).max(size), GetSystemMetrics(SM_CYICONSPACING).max(size)));
+                if let Some((cols, rows)) = desk::windows_primary_grid() { return Some(Known::Rows(native_size, cols, rows)); }
+                return native_size.map(|size| Known::Cell(size, GetSystemMetrics(SM_CXICONSPACING).max(size), GetSystemMetrics(SM_CYICONSPACING).max(size)));
             }
         };
         // Imported dimensions are already in pixels at the desktop's DPI.
         let mut v = raw.split_whitespace().map(str::parse::<i32>);
         let (size, x, y) = (v.next()?.ok()?, v.next()?.ok()?, v.next()?.ok()?);
-        ((8..=512).contains(&size) && (size..=2048).contains(&x) && (size..=2048).contains(&y)).then_some((size, x, y))
+        ((8..=512).contains(&size) && (size..=2048).contains(&x) && (size..=2048).contains(&y)).then_some(Known::Cell(size, x, y))
+    });
+    let grid = known.map(|k| match k {
+        Known::Cell(size, x, y) => (size, x, y),
+        Known::Rows(native_size, cols, rows) => {
+            let (left, right) = desk_sides();
+            let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+            let (cx, cy) = cell_of(sw - left - right, sh - desk_top() - desk_bottom(), cols, rows);
+            let icon = if cy <= 74 { ui::sc(32) } else if cy >= 108 { ui::sc(64) } else { ui::sc(48) };
+            let size = native_size.unwrap_or(icon.max(16));
+            (size, cx.max(size), cy.max(size))
+        }
     });
     grid.filter(|&(px, _, _)| desktop_scale() == native_preset(px, ui::sc(32)))
+}
+#[test]
+fn as_many_rows_fit_as_windows_had_whatever_the_bar_takes() {
+    // A screen of 1920 x 1080 before the bar is up, with it, and with a bar on top as well.
+    for h in [1064, 1013, 960] {
+        let (cx, cy) = cell_of(1920, h, 25, 12);
+        assert!((h + cy / 6) / cy >= 12 && (1920 + cx / 6) / cx >= 25, "{h}: {cx} x {cy}");
+    }
+    assert_eq!((cell_of(1920, 1064, 25, 12).1, cell_of(1920, 1013, 25, 12).1), (88, 84));
 }
 
 pub(super) fn desktop_icon_px() -> i32 {

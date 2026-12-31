@@ -142,3 +142,23 @@ mod tests {
         assert_eq!(plan.new_entries, vec![("New.txt".to_string(), (100, 90))]);
     }
 }
+
+/// The desktop came up before the bar and had higher rows then. With the bar there are as many, only lower.
+#[test]
+fn icons_keep_their_row_when_the_bar_makes_the_rows_lower() {
+    let grid = Grid::new(76, 84, &[(0, 0, 1920, 1013)]);
+    let names: Vec<String> = (0..12).map(|r| format!("{r}")).collect();
+    let old: HashMap<String, (i32, i32)> = names.iter().zip(0..).map(|(n, r)| (n.clone(), (1846, r * 88))).collect();
+    let (mut taken, mut at, mut later) = (HashSet::new(), HashMap::new(), vec![]);
+    for (i, n) in names.iter().enumerate() {
+        match loose_cell(&grid, old[n]).filter(|c| !taken.contains(c)) {
+            Some(c) => { taken.insert(c); at.insert(i, c); }
+            None => later.push(i),
+        }
+    }
+    at.extend(plan_later(&grid, &names, &old, &later, &mut taken, None).placements);
+    let rows: Vec<i32> = (0..12).map(|i| at[&i].1).collect();
+    assert_eq!(rows, (0..12).collect::<Vec<_>>());
+    let (_, y) = grid.at(at[&11]);
+    assert!(y + 84 <= 1013, "the name of the lowest one is above the bar: {y}");
+}

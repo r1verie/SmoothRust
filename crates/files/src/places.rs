@@ -158,11 +158,45 @@ pub(super) fn bar_side_strips(side: winrust_common::style::Side, autohide: bool,
 }
 
 /// What the bar reserves at the top and bottom of the screen.
+/// What the bar kept free at the top and at the bottom the last time. As the shell of Windows the desktop is up before the
+/// bar is, and without this every icon would move as soon as that comes.
+mod last_strips {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    /// Somebody has said what is free in this session.
+    static TOLD: AtomicBool = AtomicBool::new(false);
+    fn file() -> PathBuf { desk::pos_file().with_file_name("bar-strips.txt") }
+    fn read(text: &str, screen: i32) -> Option<(i32, i32)> {
+        let v: Vec<i32> = text.split_whitespace().map_while(|n| n.parse().ok()).collect();
+        let [h, top, bottom] = v[..] else { return None };
+        (h == screen && [top, bottom].iter().all(|n| (0..=screen / 4).contains(n))).then_some((top, bottom))
+    }
+    pub(super) fn until_told(now: (i32, i32), screen: i32) -> (i32, i32) {
+        if now != (0, 0) || TOLD.load(Relaxed) || !desk() || !winrust_common::permanent::active() { return now; }
+        static LAST: std::sync::OnceLock<Option<(i32, i32)>> = std::sync::OnceLock::new();
+        LAST.get_or_init(|| read(&fs::read_to_string(file()).unwrap_or_default(), screen)).unwrap_or(now)
+    }
+    pub(crate) fn told() {
+        if !desk() || !winrust_common::permanent::active() { return; }
+        TOLD.store(true, Relaxed);
+        let (top, bottom) = work_strips();
+        let text = format!("{} {top} {bottom}", unsafe { GetSystemMetrics(SM_CYSCREEN) });
+        if fs::read_to_string(file()).ok().as_ref() != Some(&text) { let _ = fs::write(file(), text); }
+    }
+    #[test]
+    fn only_for_the_same_screen() {
+        assert_eq!(read("1080 0 55", 1080), Some((0, 55)));
+        assert_eq!((read("1080 0 55", 1440), read("", 1080), read("1080 0 900", 1080), read("1080 0", 1080)), (None, None, None, None));
+    }
+}
+pub(crate) use last_strips::told as strips_told;
+
 pub(super) fn work_strips() -> (i32, i32) {
     let mut r: RECT = unsafe { std::mem::zeroed() };
     if unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut _ as *mut _, 0) } == 0 { return (0, 0); }
     let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     let fallback = (r.top.clamp(0, (sh / 4).max(0)), (sh - r.bottom).clamp(0, (sh / 4).max(0)));
+    let fallback = last_strips::until_told(fallback, sh);
     let bar = unsafe { FindWindowW(w("topbar").as_ptr(), ptr::null()) };
     if bar.is_null() { return fallback; }
     use winrust_common::style::{self, Side, Style};
