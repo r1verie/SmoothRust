@@ -175,6 +175,7 @@ pub(crate) const MENU_PROPERTIES: u32 = 0x9016;
 pub(crate) const MENU_MORE: u32 = 0x9017;
 pub(crate) const MENU_WALLPAPER: u32 = 0x9018;
 pub(crate) const MENU_LOCATION: u32 = 0x9019;
+pub(crate) const MENU_LOCK_SCREEN: u32 = 0x9022;
 pub(crate) const MENU_OPEN_TAB: u32 = 0x901A;
 pub(crate) const MENU_RUNAS: u32 = 0x901C;
 pub(crate) const MENU_EDIT: u32 = 0x901D;

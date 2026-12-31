@@ -4,6 +4,7 @@
 use super::*;
 
 mod background;
+pub mod lock_screen;
 pub(super) use background::*;
 
 mod app_menu;

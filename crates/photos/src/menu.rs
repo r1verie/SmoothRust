@@ -51,6 +51,8 @@ pub(crate) fn file(hwnd: HWND, act: KeyAction) {
     let path = p.to_string_lossy();
     if act == KeyAction::Reveal {
         (crate::HOW.get().unwrap().reveal)(&path);
+    } else if act == KeyAction::LockScreen {
+        rust_explorer::lock_screen::set(hwnd, &p);
     } else if let Err(e) = background(&path) {
         unsafe { MessageBoxW(hwnd, wide(&e.to_string()).as_ptr(), wide("Smooth Desktop").as_ptr(), MB_OK | MB_ICONWARNING) };
     }
@@ -98,6 +100,7 @@ pub(crate) fn open(hwnd: HWND, lp: LPARAM) {
         Some((KeyAction::Print, own(Action::PhotoPrint), picture)),
         Some((KeyAction::Reveal, folder.to_string(), true)),
         Some((KeyAction::Background, background.to_string(), picture)),
+        Some((KeyAction::LockScreen, rust_explorer::lock_screen::label().to_string(), picture && shown().is_some_and(|p| rust_explorer::lock_screen::takes(&p)))),
         None,
         Some((KeyAction::ActualSize, own(Action::PhotoActualSize), picture)),
         Some((KeyAction::Fit, own(Action::PhotoFit), picture)),
@@ -125,6 +128,7 @@ fn glyph(act: KeyAction) -> &'static str {
         KeyAction::Print => "\u{E749}",
         KeyAction::Reveal => "\u{E838}",
         KeyAction::Background => "\u{E91B}",
+        KeyAction::LockScreen => "\u{E72E}",
         KeyAction::ActualSize => "\u{E8A3}",
         KeyAction::Fit => "\u{E9A6}",
         KeyAction::Rotate(_) => "\u{E7AD}",

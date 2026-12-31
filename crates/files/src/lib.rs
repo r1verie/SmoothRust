@@ -35,6 +35,7 @@ mod progress; // the Windows 11 style file-operation dialog: percentage, speed, 
 mod shellwin; // registers the window as a shell window: "Show in folder" from other apps selects the file
 mod classic; // the desktop hands Explorer's own folder windows (explorer.exe /select) over to us (#342)
 pub use menu::shared as shared_menu;
+pub use desktop::lock_screen;
 pub use actions::open_files_with;
 pub use task_dialog::question;
 mod menu; // the folder's own menu, painted in our colours

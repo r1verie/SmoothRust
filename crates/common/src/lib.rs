@@ -22,6 +22,8 @@ pub mod bt;
 pub mod calm;
 pub mod caption;
 pub mod caret;
+#[cfg(feature = "lockscreen")]
+pub mod com;
 pub mod crash;
 pub mod desktop;
 pub mod deskicons;
@@ -86,6 +88,8 @@ pub mod utf16;
 pub mod svc;
 pub mod vulkan;
 pub mod wallpaper;
+#[cfg(feature = "lockscreen")]
+pub mod lock_screen;
 pub mod window_list;
 pub mod wintools;
 
