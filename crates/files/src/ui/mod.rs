@@ -185,6 +185,7 @@ thread_local! {
     pub(crate) static HOT: Cell<i32> = const { Cell::new(NONE) };
     pub(crate) static PRESS: Cell<(i32, u64)> = const { Cell::new((i32::MIN, 0)) };
     pub(crate) static BRUSH: Cell<isize> = const { Cell::new(0) }; // address box background
+    pub(crate) static TIPNAME: Cell<bool> = const { Cell::new(false) }; // it shows the name of an icon
     pub(crate) static TIPWND: Cell<isize> = const { Cell::new(0) }; // the toolbar tooltip popup
     pub(crate) static TIPTEXT: RefCell<String> = const { RefCell::new(String::new()) };
     pub(crate) static TIPSIZE: Cell<(i32, i32)> = const { Cell::new((0, 0)) }; // size of the tooltip popup's last text

@@ -68,7 +68,7 @@ pub(crate) fn tip_pos(anchor: RECT, (tw, th): (i32, i32), area: RECT, gap: i32) 
 /// The window of the tooltip. Its picture is put there whole, with an edge of its own: a window cut out by Windows has jagged corners.
 unsafe fn tip_window(hwnd: HWND) -> HWND {
     let mut tw = TIPWND.get() as HWND;
-    if tw.is_null() {
+    if tw.is_null() || IsWindow(tw) == 0 { // it goes with the window it was made for
         let inst = GetModuleHandleW(ptr::null());
         let class = w("RxTip");
         let wc = WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: inst, lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
@@ -79,13 +79,20 @@ unsafe fn tip_window(hwnd: HWND) -> HWND {
     tw
 }
 
-/// How large the tooltip with `text` is, in the font it is painted with.
-unsafe fn tip_size(tw: HWND, text: &str) -> (i32, i32) {
+/// The font of the text in `TIPTEXT`. The name of an icon is larger and half bold, as it stands on the wallpaper among other
+/// names; `font` makes nothing bolder than normal.
+unsafe fn face() -> isize {
+    if !TIPNAME.get() { return font(12, 400, ui_face()); }
+    CreateFontW(-sc(13), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, w(ui_face()).as_ptr()) as isize
+}
+
+/// How large the tooltip with `text` is, in the font it is painted with. `widest`: where its lines are broken, if they are.
+unsafe fn tip_size(tw: HWND, text: &str, widest: Option<i32>) -> (i32, i32) {
     let dc = GetDC(tw);
-    let f = font(12, 400, ui_face()) as HFONT;
+    let f = face() as HFONT;
     let of = SelectObject(dc, f);
-    let mut tr = rc(0, 0, 0, 0);
-    DrawTextW(dc, w(text).as_ptr(), -1, &mut tr, DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE);
+    let mut tr = rc(0, 0, widest.unwrap_or(0), 0);
+    DrawTextW(dc, w(text).as_ptr(), -1, &mut tr, DT_CALCRECT | DT_NOPREFIX | if widest.is_some() { DT_WORDBREAK | DT_EDITCONTROL } else { DT_SINGLELINE });
     SelectObject(dc, of);
     DeleteObject(f);
     ReleaseDC(tw, dc);
@@ -97,12 +104,12 @@ unsafe fn tip_picture(tw: HWND, at: POINT, size: (i32, i32)) {
     let (tip_w, tip_h) = size;
     menu::ghost::canvas(tip_w, tip_h, |dc, bits| {
         fill(dc, rc(0, 0, tip_w, tip_h), pal().bg, 0);
-        let f = font(12, 400, ui_face()) as HFONT;
+        let f = face() as HFONT;
         let of = SelectObject(dc, f);
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, pal().text);
         let mut tr = rc(sc(10), sc(5), tip_w - sc(9), tip_h - sc(5));
-        TIPTEXT.with_borrow(|s| { DrawTextW(dc, w(s).as_ptr(), -1, &mut tr, DT_LEFT | DT_NOPREFIX | DT_WORDBREAK); });
+        TIPTEXT.with_borrow(|s| { DrawTextW(dc, w(s).as_ptr(), -1, &mut tr, DT_LEFT | DT_NOPREFIX | DT_WORDBREAK | DT_EDITCONTROL); });
         SelectObject(dc, of);
         DeleteObject(f);
         GdiFlush();
@@ -129,7 +136,7 @@ pub(crate) unsafe fn show_tip(hwnd: HWND, k: i32) {
     let Some(r) = key_rect(&l, k) else { return };
     let tw = tip_window(hwnd);
     if tw.is_null() { return; }
-    let (t_w, t_h) = tip_size(tw, &text);
+    let (t_w, t_h) = { TIPNAME.set(false); tip_size(tw, &text, None) };
     let mut at = POINT { x: r.left, y: r.top };
     ClientToScreen(hwnd, &mut at);
     let bw = r.right - r.left;
@@ -147,13 +154,64 @@ pub(crate) unsafe fn show_tip(hwnd: HWND, k: i32) {
     SetWindowPos(tw, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
 }
 
+/// Where the whole name of an icon stands: over the cut one, which is in the middle of `over`, and inside `area`.
+pub(crate) fn name_pos(over: RECT, (tw, th): (i32, i32), area: RECT) -> (i32, i32) {
+    let x = ((over.left + over.right - tw) / 2).min(area.right - tw).max(area.left);
+    (x, over.top.min(area.bottom - th).max(area.top))
+}
+
+/// The list shows a name that is cut whole, in a box of Windows: always light, its text grey. Windows still says when and
+/// where; what is seen is our tooltip, and its own box goes off the screen before it shows (made invisible, it fades itself
+/// in again). Call it once the list has put the box in its place. The desktop has no such box: `desk_alpha::hover`. True: the box is to stay where it is now.
+pub(crate) unsafe fn name_tip(list: HWND, nm: &NMHDR) -> bool {
+    let theirs = SendMessageW(list, LVM_GETTOOLTIPS, 0, 0) as HWND;
+    if theirs.is_null() || nm.hwndFrom != theirs { return false; }
+    if nm.code == TTN_POP { hide_name(); }
+    if nm.code != TTN_SHOW { return false; }
+    let mut buf = vec![0u16; 2048];
+    let n = GetWindowTextW(theirs, buf.as_mut_ptr(), buf.len() as i32);
+    let text = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+    let mut over = rc(0, 0, 0, 0);
+    GetWindowRect(theirs, &mut over);
+    if text.is_empty() || !show_name(list, over, text) { return false; }
+    SetWindowPos(theirs, ptr::null_mut(), -32000, -32000, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
+    true
+}
+
+/// Shows the whole name `text` of an icon of `list`, whose cut name is at `over` on the screen.
+pub(crate) unsafe fn show_name(list: HWND, over: RECT, text: String) -> bool {
+    let tw = tip_window(list);
+    if tw.is_null() { return false; }
+    TIPNAME.set(true);
+    let size = tip_size(tw, &text, Some(sc(300)));
+    let mut mi: MONITORINFO = std::mem::zeroed();
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    GetMonitorInfoW(MonitorFromRect(&over, MONITOR_DEFAULTTONEAREST), &mut mi);
+    let (x, y) = name_pos(over, size, mi.rcWork);
+    TIPTEXT.replace(text);
+    tip_picture(tw, POINT { x, y }, size);
+    SetWindowPos(tw, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
+    true
+}
+
+pub(crate) unsafe fn hide_name() {
+    let tw = TIPWND.get() as HWND;
+    if TIPNAME.get() && !tw.is_null() { ShowWindow(tw, SW_HIDE); }
+}
+
+/// A notice of the box with the whole name, in the window procedure of a list.
+pub(crate) unsafe fn name_notice(list: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let result = windows_sys::Win32::UI::Shell::DefSubclassProc(list, WM_NOTIFY, wp, lp); // the list puts the box over the name
+    if name_tip(list, &*(lp as *const NMHDR)) { 1 } else { result }
+}
+
 /// Floating hint that follows the pointer while a dragged tab is outside the tab bar.
 pub(crate) unsafe fn show_drag_hint(hwnd: HWND, x: i32, y: i32, text: &str) {
     let tw = tip_window(hwnd);
     if tw.is_null() { return; }
-    let fresh = TIPTEXT.with_borrow(|s| s.as_str() != text);
+    let fresh = TIPNAME.replace(false) | TIPTEXT.with_borrow(|s| s.as_str() != text);
     if fresh {
-        let size = tip_size(tw, text);
+        let size = tip_size(tw, text, None);
         TIPSIZE.set(size);
         TIPTEXT.replace(text.to_owned());
         let mut r = rc(0, 0, 0, 0);
@@ -179,4 +237,85 @@ pub(crate) unsafe fn show_drag_hint(hwnd: HWND, x: i32, y: i32, text: &str) {
 pub unsafe fn dismiss_tip() {
     let tab = ST.with(|c| c.try_borrow().map_or(ptr::null_mut(), |s| s.tab));
     if !tab.is_null() { hide_tip(tab); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::Shell::SetWindowSubclass;
+
+    unsafe fn rc_of(h: HWND) -> (i32, i32, i32, i32) {
+        let mut r = rc(0, 0, 0, 0);
+        GetWindowRect(h, &mut r);
+        (r.left, r.top, r.right, r.bottom)
+    }
+
+    #[test]
+    fn the_whole_name_stands_over_the_cut_one_and_on_the_screen() {
+        let area = rc(0, 0, 1000, 800);
+        assert_eq!(name_pos(rc(100, 200, 180, 230), (120, 40), area), (80, 200));
+        assert_eq!(name_pos(rc(0, 200, 80, 230), (120, 40), area), (0, 200));
+        assert_eq!(name_pos(rc(940, 780, 1000, 800), (120, 40), area), (880, 760));
+    }
+
+    /// On a desktop nobody sees: what the box of a window's list does when it shows itself.
+    #[test]
+    fn a_cut_name_of_a_window_is_shown_in_our_tooltip() {
+        on_hidden_desktop(|| unsafe {
+            let root = CreateWindowExW(0, w("Static").as_ptr(), ptr::null(), WS_POPUP | WS_VISIBLE, 0, 0, 600, 400, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null());
+            let list = CreateWindowExW(0, w("SysListView32").as_ptr(), ptr::null(), WS_CHILD | WS_VISIBLE | LVS_ICON | LVS_SHAREIMAGELISTS, 0, 0, 600, 400, root, ptr::null_mut(), ptr::null_mut(), ptr::null());
+            SetWindowSubclass(list, Some(list_sub), 1, 0);
+            let name = w("Host profile with a name that is much too long for an icon - Airbnb.html");
+            let theirs = SendMessageW(list, LVM_GETTOOLTIPS, 0, 0) as HWND;
+            // Without a mouse it is told to show itself, and what the name is.
+            let mut tool: TTTOOLINFOW = std::mem::zeroed();
+            tool.cbSize = size_of::<TTTOOLINFOW>() as u32;
+            assert!(SendMessageW(theirs, TTM_ENUMTOOLSW, 0, &mut tool as *mut _ as isize) != 0);
+            tool.uFlags |= TTF_TRACK | TTF_ABSOLUTE;
+            tool.lpszText = name.as_ptr() as *mut u16;
+            SendMessageW(theirs, TTM_SETTOOLINFOW, 0, &tool as *const _ as isize);
+            SendMessageW(theirs, TTM_TRACKPOSITION, 0, (20 << 16 | 30) as isize);
+            let mut first = None;
+            for _ in 0..2 { // the second time the box comes from off the screen
+                SendMessageW(theirs, TTM_TRACKACTIVATE, 1, &tool as *const _ as isize);
+                let ours = TIPWND.get() as HWND;
+                assert!(!ours.is_null() && IsWindowVisible(ours) != 0);
+                assert!(TIPTEXT.with_borrow(|t| t.contains("Airbnb.html")));
+                let began = std::time::Instant::now();
+                while began.elapsed().as_millis() < 400 { // theirs stays unseen, also once it has had the time to put itself right
+                    let mut m: MSG = std::mem::zeroed();
+                    while PeekMessageW(&mut m, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 { DispatchMessageW(&m); }
+                    let at = rc_of(theirs);
+                    assert!(at.2 < -9000 && at.3 < -9000, "theirs is at {at:?}");
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                let at = rc_of(ours);
+                assert_eq!(*first.get_or_insert(at), at);
+                SendMessageW(theirs, TTM_TRACKACTIVATE, 0, &tool as *const _ as isize);
+                assert_eq!(IsWindowVisible(ours), 0);
+            }
+            DestroyWindow(root);
+        });
+    }
+}
+
+/// Runs a test on a desktop that nobody sees.
+#[cfg(test)]
+pub(crate) fn on_hidden_desktop(run: impl FnOnce() + Send + 'static) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn CreateDesktopW(name: *const u16, a: *const u16, b: *const u8, flags: u32, access: u32, s: *const u8) -> HWND;
+        fn SetThreadDesktop(d: HWND) -> i32;
+    }
+    static TURN: std::sync::Mutex<u32> = std::sync::Mutex::new(0); // one at a time, each on its own
+    let mut turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    *turn += 1;
+    let name = format!("rx-tip-{}-{turn}", std::process::id());
+    std::thread::spawn(move || {
+        unsafe {
+            let desk = CreateDesktopW(w(&name).as_ptr(), ptr::null(), ptr::null(), 0, 0x1000_0000, ptr::null());
+            assert!(!desk.is_null() && SetThreadDesktop(desk) != 0);
+        }
+        run();
+    }).join().unwrap();
 }

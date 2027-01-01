@@ -201,6 +201,7 @@ pub unsafe fn set_drag_ghost(list: HWND, ghost: Option<DragGhost>) {
 
 pub unsafe fn attach(list: HWND) {
     ATTACHED.set(true);
+    SendMessageW(list, LVM_SETTOOLTIPS, 0, 0); // the whole name of an icon is shown by `hover`, not in the box of Windows
     SetWindowSubclass(list, Some(desk_list_sub), 2, 0);
     let st = GetWindowLongPtrW(list, GWL_STYLE);
     if (st & (WS_HSCROLL | WS_VSCROLL) as isize) != 0 {

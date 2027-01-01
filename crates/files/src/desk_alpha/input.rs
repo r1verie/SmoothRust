@@ -180,7 +180,9 @@ pub(super) unsafe extern "system" fn desk_list_sub(h: HWND, m: u32, wp: WPARAM, 
     if matches!(m, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEMOVE) && GetCapture() != h {
         if let Some((edit, lp)) = super::rename::edit_at(h, pt) { return SendMessageW(edit, m, wp, lp); }
     }
+    if matches!(m, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_MOUSEWHEEL | WM_KEYDOWN | WM_KILLFOCUS | WM_MOUSELEAVE | WM_CAPTURECHANGED) { super::hover::over(h); }
     match m {
+        WM_TIMER if wp == super::hover::TIMER => { super::hover::show(h); return 0; }
         WM_SETCURSOR if (lp & 0xFFFF) as u32 == HTCLIENT => {
             let mut at = POINT { x: 0, y: 0 };
             GetCursorPos(&mut at);
@@ -268,6 +270,7 @@ pub(super) unsafe extern "system" fn desk_list_sub(h: HWND, m: u32, wp: WPARAM, 
                 Some(d)
             });
             if let Some(d) = hover_d {
+                super::hover::begin(h, i >= 0);
                 let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                 TrackMouseEvent(&mut tme);
                 if !rect_empty(d) { render_core(h, Some(d), None); }

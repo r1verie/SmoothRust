@@ -207,6 +207,7 @@ pub fn composite_label(text_alpha: &[u8], w: usize, h: usize, shadow: bool) -> V
 
 mod edit_box;
 mod font;
+mod hover;
 mod input;
 mod label;
 mod rename;
