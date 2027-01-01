@@ -152,7 +152,11 @@ pub(crate) unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp:
             let pt = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
             // a double click on a tab renames it (the press that made it a double click switched to that tab)
             if pt.y < title_h() { open_tab_edit(h, i); return 0; }
-            let (w, n) = FENCES.lock().map(|f| f.get(i).map(|f| (f.w, f.sheets.get(f.active).map(|s| s.items.len()).unwrap_or(0)))).ok().flatten().unwrap_or((0, 0));
+            // the width of now, as for the press and the painting: with a saved one from before a resize another icon is found
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetClientRect(h, &mut rc);
+            let w = rc.right - rc.left;
+            let n = FENCES.lock().ok().and_then(|f| f.get(i).and_then(|f| f.sheets.get(f.active)).map(|s| s.items.len())).unwrap_or(0);
             let hit = FENCES.lock().ok().and_then(|f| f.get(i).and_then(|f| f.sheets.get(f.active)).and_then(|sh| item_at(pt, sh, w, n)));
             if let Some(k) = hit {
                 let target = (|| {
@@ -229,6 +233,7 @@ pub(crate) unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp:
             let marquee = MARQUEE.lock().unwrap_or_else(|e| e.into_inner()).take();
             if let Some(q) = marquee {
                 if q.fence == i {
+                    InvalidateRect(h, ptr::null(), 0); // the rectangle goes from the picture too
                     if m == WM_LBUTTONUP { ReleaseCapture(); }
                     return 0;
                 }

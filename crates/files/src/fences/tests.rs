@@ -446,6 +446,25 @@
     }
 
     #[test]
+    fn the_rectangle_is_painted_over_once_the_button_is_up() {
+        unsafe {
+            const NONE: usize = 9999; // no such fence: only the rectangle is looked at
+            // layered and never given a picture: nothing of it is seen, but off the screen Windows would not count what is to be painted
+            let h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w("Static").as_ptr(), ptr::null(), WS_POPUP, 0, 0, 200, 200, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null());
+            ShowWindow(h, SW_SHOWNOACTIVATE);
+            SetWindowLongPtrW(h, GWLP_USERDATA, NONE as isize);
+            for m in [WM_LBUTTONUP, WM_CAPTURECHANGED] {
+                *MARQUEE.lock().unwrap() = Some(Marquee { fence: NONE, start: POINT { x: 10, y: 10 }, current: POINT { x: 90, y: 90 } });
+                ValidateRect(h, ptr::null());
+                assert_eq!(GetUpdateRect(h, ptr::null_mut(), 0), 0);
+                fence_proc(h, m, 0, 0);
+                assert!(MARQUEE.lock().unwrap().is_none() && GetUpdateRect(h, ptr::null_mut(), 0) != 0);
+            }
+            DestroyWindow(h);
+        }
+    }
+
+    #[test]
     fn marquee_selects_items_whose_cells_intersect_the_dragged_rectangle() {
         ui::set_dpi(96);
         let mut sh = Sheet::new("range");
@@ -684,4 +703,4 @@
         assert!(!refresh_sheet_folder(&mut back_sh), "folder polling preserves the saved manual order");
         assert_eq!(back_sh.items, order);
         let _ = fs::remove_dir_all(&base);
-    }
+    }}
