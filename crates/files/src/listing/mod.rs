@@ -107,7 +107,7 @@ pub(super) fn auto_sizes_marker() -> PathBuf { mixed_marker().with_file_name("au
 
 pub(super) fn mixed_marker() -> PathBuf { PathBuf::from(winrust_common::home::roaming().unwrap_or_default()).join("rust-explorer").join("folders-mixed") }
 
-/// "Open .zip files with the default app" (the folder menu switch, #1788): the marker is absent by default, so a .zip opens like a folder.
+/// "Open archives with the default app" (the folder menu switch, #1788): the marker is absent by default, so an archive opens like a folder.
 pub(super) fn zip_default_marker() -> PathBuf { mixed_marker().with_file_name("zip-default-app") }
 
 pub(super) fn zip_default_app() -> bool { zip_default_marker().exists() }

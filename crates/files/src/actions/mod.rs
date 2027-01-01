@@ -223,7 +223,7 @@ pub(super) fn zip_names(paths: &[PathBuf]) -> Option<(PathBuf, Vec<String>)> {
     Some((arc?, names))
 }
 
-/// What activating a .zip file does (#1788): the user's default program when the folder menu's "Open .zip files with
+/// What activating an archive does (#1788): the user's default program when the folder menu's "Open archives with
 /// the default app" option is on, its own window on the desktop, or the built-in viewer in a folder window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ZipOpen { Shell, NewWindow, Viewer }
@@ -246,7 +246,7 @@ pub(super) unsafe fn activate(h: HWND, p: PathBuf, is_dir: bool) {
         },
         _ => p,
     };
-    let zip = (!is_dir && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && p.is_file()).then(|| zip_open(desk() || ondesk::on(), zip_default_app()));
+    let zip = (!is_dir && jobs::is_archive(&p) && p.is_file() && zipx::opens_here(&p)).then(|| zip_open(desk() || ondesk::on(), zip_default_app()));
     if is_bin(&p) { let _ = winrust_common::launch::own().arg("--bin").spawn(); }
     else if is_dir && desk() { folder::open_desk_folder(h, p) }
     else if zip == Some(ZipOpen::NewWindow) { let _ = winrust_common::launch::own().arg(p).spawn(); }

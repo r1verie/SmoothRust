@@ -96,7 +96,7 @@ dropped there, to-dos, notifications and a calendar. “Dentist at 3 pm tomorrow
 last first: text and code, PDF, Word, Excel and PowerPoint. `text: invoice *.pdf D:\Work` looks for one type in one folder. Nothing runs in the background for this.
 
 **The explorer** opens with <kbd>Win</kbd>+<kbd>E</kbd> and wherever a folder is opened. It has tabs, a tidy side pane, thumbnails, folder sizes, search, renaming of many
-files at once, and undo. <kbd>Space</kbd> shows a look into the selected file, until the next tap or for as long as you hold it: pictures, Photoshop files, and music and videos that play. ZIP archives open
+files at once, and undo. <kbd>Space</kbd> shows a look into the selected file, until the next tap or for as long as you hold it: pictures, Photoshop files, and music and videos that play. ZIP, 7z, RAR and TAR archives open
 like folders and are packed and unpacked without another program. The same menu, and pasting, work on the desktop.
 
 **The task manager** opens with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>: processes, performance with graphs for every disk, network and graphics card, app
@@ -285,7 +285,7 @@ computer and nothing else. It can be switched off, and leaves out what password 
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs. Settings > General > Replace Task Manager > *Everywhere* sets up a
   small helper with administrator rights that passes them on, and opens the built-in task manager wherever that of Windows is asked for. Another choice
   takes the helper away (`--keys-install` and `--keys-remove` do the same). It is not updated by itself; the settings say when it is from another version.
-- Archives other than ZIP open in the program you have for them.
+- Archives with a password or in several parts open in the program you have for them.
 - Not tried: touch screens. The ARM64 file is built and started on Windows on ARM, but has not been used there for long.
 
 ## Building it

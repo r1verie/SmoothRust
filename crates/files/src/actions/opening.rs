@@ -35,8 +35,8 @@ pub(crate) unsafe fn open_all(h: HWND, items: Vec<(PathBuf, bool)>, tabs: bool) 
         for (p, dir) in items { if dir { ondesk::open_folder(&p) } else { unsafe { activate(h, p, false) } } }
         return;
     }
-    // a zip opens like a folder too
-    let folder = |p: &Path, dir: bool| !desk() && !is_bin(p) && (dir || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && zip_open(false, zip_default_app()) == ZipOpen::Viewer);
+    // an archive opens like a folder too
+    let folder = |p: &Path, dir: bool| !desk() && !is_bin(p) && (dir || jobs::is_archive(p) && zip_open(false, zip_default_app()) == ZipOpen::Viewer && zipx::opens_here(p));
     let (files, mut folders): (Vec<_>, Vec<_>) = items.into_iter().partition(|(p, dir)| !folder(p, *dir));
     let here = first_here(&mut folders, tabs);
     for (p, dir) in files { unsafe { activate(h, p, dir) }; }

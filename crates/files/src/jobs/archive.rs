@@ -98,6 +98,11 @@ pub fn is_archive(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("7z")) || tar_rar::stem(p).is_some()
 }
 
+/// The archive's display stem without its archive extension ("a" for "a.tar.gz" or "a.rar").
+pub fn archive_stem(p: &Path) -> String {
+    tar_rar::stem(p).unwrap_or_else(|| p.file_stem().unwrap_or_default().to_string_lossy().into_owned())
+}
+
 /// Unpacks each archive into a new folder named after it, in the folder given with it.
 pub fn extract(h: isize, archives: Vec<(PathBuf, PathBuf)>) -> bool {
     let what = tf!("Распаковка {}", "Extracting {}", ar: "جارٍ استخراج {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", es: "Extrayendo {}", de: "{} wird entpackt", fr: "Extraction de {}", tr: "{} çıkarılıyor", tw: "正在解壓縮 {}", uk: "Розпакування {}", pl: "Wyodrębnianie {}", archives.iter().map(|(a, _)| a.file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join(", "));
@@ -107,7 +112,7 @@ pub fn extract(h: isize, archives: Vec<(PathBuf, PathBuf)>) -> bool {
         for (a, dir) in &archives {
             if !p.wait() { return Ok(JobProduct::None); }
             p.set_current(a);
-            let stem = tar_rar::stem(a).unwrap_or_else(|| a.file_stem().unwrap_or_default().to_string_lossy().into_owned());
+            let stem = archive_stem(a);
             let out = free_name(dir, &stem, true);
             let r = extract_with(a, &out, p);
             if r.is_err() && p.cancelled() {
@@ -171,15 +176,43 @@ fn extract_with(archive: &Path, out: &Path, p: &Progress) -> Result<(), String> 
         // the library's own path lets a drive letter inside a name ("a/D:/x") leave the folder: take ours, as for ZIP
         let mut made = crate::zipx::Made::default();
         made.add(out);
+        let zone = crate::zipx::mark::of(archive);
         let r = sevenz_rust2::decompress_file_with_extract_fn(archive, out, |entry, data, _| {
             if !p.wait() { return Ok(false); }
             let Some(path) = crate::zipx::safe_path(out, entry.name()).map_err(|e| sevenz_rust2::Error::Other(e.into()))? else { return Ok(true) };
             let path = if entry.is_directory() { path } else { crate::zipx::unused(path) };
             made.add(&path);
-            sevenz_rust2::default_entry_extract_fn(entry, &mut Stoppable(data, p), &path)
+            let r = sevenz_rust2::default_entry_extract_fn(entry, &mut Stoppable(data, p), &path);
+            if !entry.is_directory() { crate::zipx::mark::put_keeping_time(&path, zone.as_deref()); }
+            r
         });
         if p.cancelled() { made.remove(); return Err("cancelled".into()); }
         return r.map_err(|e| e.to_string());
     }
     crate::zipx::extract(archive, out, |t| _ = p.total_bytes.fetch_add(t, Relaxed), |n| { p.bytes.fetch_add(n, Relaxed); p.wait() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_from_a_downloaded_7z_are_marked_and_keep_their_time() {
+        let d = std::env::temp_dir().join(format!("rx-7z-mark-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::write(d.join("src/setup.exe"), "data").unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        crate::zipx::set_mtime(&d.join("src/setup.exe"), time);
+        let a = d.join("a.7z");
+        sevenz_rust2::compress_to_path(d.join("src"), &a).unwrap();
+        extract_one(&a, &d.join("local")).unwrap();
+        assert!(std::fs::read_to_string(d.join("local/setup.exe:Zone.Identifier")).is_err());
+        std::fs::write(d.join("a.7z:Zone.Identifier"), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        extract_one(&a, &d.join("web")).unwrap();
+        let file = d.join("web/setup.exe");
+        assert!(std::fs::read_to_string(d.join("web/setup.exe:Zone.Identifier")).unwrap().contains("ZoneId=3"));
+        assert_eq!((std::fs::read_to_string(&file).unwrap(), fs::metadata(&file).unwrap().modified().unwrap()), ("data".into(), time));
+        fs::remove_dir_all(&d).unwrap();
+    }
 }

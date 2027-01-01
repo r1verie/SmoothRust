@@ -193,3 +193,85 @@ fn broken_archives_and_cancel() {
     assert_eq!(extract(&d.join("good.rar"), &d.join("e"), &p).unwrap_err(), "cancelled");
     let _ = fs::remove_dir_all(&d);
 }
+
+#[test]
+fn files_from_a_downloaded_archive_are_marked_too() {
+    let d = dir("mark");
+    fs::write(d.join("a.tar"), tar(&[(b"setup.exe", b'0', b"", b"x"), (b"twin.exe", b'1', b"setup.exe", b"")])).unwrap();
+    fs::write(d.join("a.rar"), rar5(&[("setup.exe", b"x")])).unwrap();
+    let mark = |f: &str| fs::read_to_string(d.join(format!("{f}:Zone.Identifier"))).ok();
+    for (a, names) in [("a.tar", &["setup.exe", "twin.exe"][..]), ("a.rar", &["setup.exe"][..])] {
+        run(&d.join(a), &d.join(format!("{a}-local"))).unwrap();
+        fs::write(d.join(format!("{a}:Zone.Identifier")), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        run(&d.join(a), &d.join(format!("{a}-web"))).unwrap();
+        for n in names {
+            assert_eq!(mark(&format!("{a}-local/{n}")), None);
+            assert!(mark(&format!("{a}-web/{n}")).unwrap().contains("ZoneId=3"), "{a}: {n}");
+        }
+    }
+    let time = fs::metadata(d.join("a.tar-web/setup.exe")).unwrap().modified().unwrap();
+    assert_eq!(time.duration_since(UNIX_EPOCH).unwrap().as_secs(), 1_000_000_000);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn rar_and_tar_browse_size_and_extract_selected() {
+    let d = dir("browse");
+    let r5 = d.join("five.rar");
+    let t0 = d.join("pack.tar");
+    fs::write(&r5, rar5(&[("top.txt", b"hello"), ("dir/sub/deep.txt", b"world!"), ("skip.txt", b"nope")])).unwrap();
+    fs::write(&t0, tar(&[
+        (b"top.txt", b'0', b"", b"hello"),
+        (b"dir/sub/deep.txt", b'0', b"", b"world!"),
+        (b"skip.txt", b'0', b"", b"nope"),
+    ])).unwrap();
+
+    for arc in [&r5, &t0] {
+        assert_eq!(crate::zipx::split_zip(arc), Some((arc.clone(), String::new())));
+        assert_eq!(crate::zipx::split_zip(&arc.join("dir").join("sub")), Some((arc.clone(), "dir/sub".to_string())));
+        let names = |inner: &str| crate::zipx::list_dir(arc, inner).unwrap().into_iter().map(|i| format!("{}{}", i.name, if i.dir { "/" } else { "" })).collect::<Vec<_>>();
+        assert_eq!(names(""), ["dir/", "skip.txt", "top.txt"]);
+        assert_eq!(names("dir"), ["sub/"]);
+        assert_eq!(names("dir/sub"), ["deep.txt"]);
+        assert_eq!(crate::zipx::size_of(arc, &["dir/sub/deep.txt".into(), "top.txt".into()]), 11);
+
+        let out = d.join(format!("out-{}", arc.file_name().unwrap().to_string_lossy()));
+        crate::zipx::extract_some(arc, &["dir/sub/deep.txt".into()], &out).unwrap();
+        assert_eq!(fs::read(out.join("deep.txt")).unwrap(), b"world!");
+        assert!(!out.join("skip.txt").exists());
+    }
+    let _ = fs::remove_dir_all(d);
+}
+
+#[test]
+fn what_cannot_be_read_here_is_left_to_its_program() {
+    use crate::zipx::opens_here;
+    let d = dir("opens");
+    let good = rar5(&[("dir/a.txt", b"hello")]);
+    for (name, data, want) in [("a.rar", &good[..], true), ("a.part1.rar", &good, false), ("b.party.rar", &good, true), ("cut.rar", &good[..12], false), ("junk.rar", b"no archive", false), ("junk.7z", b"no archive", false), ("a.zip", b"", true)] {
+        fs::write(d.join(name), data).unwrap();
+        assert_eq!(opens_here(&d.join(name)), want, "{name}");
+    }
+    fs::write(d.join("old.rar"), &good).unwrap();
+    fs::write(d.join("old.r00"), "").unwrap();
+    assert!(!opens_here(&d.join("old.rar")));
+    let _ = fs::remove_dir_all(d);
+}
+
+#[test]
+fn a_changed_archive_is_read_again_and_marks_go_along() {
+    let d = dir("again");
+    let a = d.join("a.tar");
+    let names = || crate::zipx::list_dir(&a, "").unwrap().into_iter().map(|i| i.name).collect::<Vec<_>>();
+    fs::write(&a, tar(&[(b"one", b'0', b"", b"1")])).unwrap();
+    assert_eq!([names(), names()], [["one"], ["one"]]);
+    fs::write(&a, tar(&[(b"one", b'0', b"", b"1"), (b"two", b'1', b"one", b"")])).unwrap();
+    assert_eq!(names(), ["one", "two"]);
+    std::fs::write(d.join("a.tar:Zone.Identifier"), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+    crate::zipx::extract_some(&a, &["one".into(), "two".into()], &d.join("both")).unwrap();
+    assert_eq!(fs::read_to_string(d.join("both/two")).unwrap(), "1");
+    assert!(std::fs::read_to_string(d.join("both/one:Zone.Identifier")).unwrap().contains("ZoneId=3"));
+    // its bytes are under the name that was not chosen
+    assert!(crate::zipx::extract_some(&a, &["two".into()], &d.join("half")).is_err() && !d.join("half/two").exists());
+    let _ = fs::remove_dir_all(d);
+}
