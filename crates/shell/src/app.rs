@@ -1843,6 +1843,9 @@ impl App {
         self.take_keys();
         let g = &self.st.general();
         let on = !self.run.trial;
+        if on {
+            crate::parts::offer(g.own_pictures, g.own_texts, true);
+        }
         if self.st.permanent.active {
             // Everything else is ours already, and there is no Explorer to ask.
             crate::instead::wish(self.host, true);
@@ -1852,9 +1855,6 @@ impl App {
         }
         if on {
             crate::instead::wish(self.host, g.own_tasks);
-        }
-        if on {
-            crate::parts::offer(g.own_pictures, g.own_texts, true);
         }
         if on && g.own_files {
             crate::parts::take_folders();
