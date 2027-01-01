@@ -33,6 +33,39 @@ pub(super) fn bin_stamp(sid: &str) -> BinStamp {
     }).collect()
 }
 
+/// The desktop that is told when the bin is empty or full.
+static BIN_DESK: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Calls `told` when a file comes into this folder or leaves it, soon after the first of many and once more after the
+/// last; as long as `told` wants to go on. Returns when the folder cannot be watched.
+fn watch_folder(dir: &std::path::Path, told: impl Fn() -> bool) {
+    use windows_sys::Win32::Storage::FileSystem::*;
+    use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+    unsafe {
+        let c = FindFirstChangeNotificationW(w(&dir.to_string_lossy()).as_ptr(), 0, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME);
+        if c == INVALID_HANDLE_VALUE { return; }
+        while WaitForSingleObject(c, INFINITE) == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(60)); // a file in the bin is two files
+            // asked for the next change first: what happens while `told` looks is not missed
+            if FindNextChangeNotification(c) == 0 || !told() { break; }
+        }
+        FindCloseChangeNotification(c);
+    }
+}
+
+/// The bin of the drive Windows is on is watched, so its icon changes at once. That drive is never ejected; the others
+/// are looked at every 2 s.
+fn watch_bin() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        std::thread::spawn(|| {
+            let Some(sid) = recycle::user_sid() else { return };
+            let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+            watch_folder(std::path::Path::new(&format!(r"{drive}\$Recycle.Bin\{sid}")), || { wake_bin_worker(); true });
+        });
+    });
+}
+
 fn wake_bin_worker() {
     use std::sync::{OnceLock, mpsc::{SyncSender, sync_channel}};
     static BIN_TX: OnceLock<SyncSender<()>> = OnceLock::new();
@@ -48,8 +81,12 @@ fn wake_bin_worker() {
                 if stamp.as_ref().is_some_and(|now| !bin_query_needed(last.as_ref(), now, known)) { continue; }
                 let mut q = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, i64Size: 0, i64NumItems: 0 };
                 if unsafe { SHQueryRecycleBinW(ptr::null(), &mut q) } >= 0 {
-                    BIN_FULL.store(if q.i64NumItems > 0 { 2 } else { 1 }, Relaxed);
+                    let now = if q.i64NumItems > 0 { 2 } else { 1 };
                     last = stamp;
+                    if BIN_FULL.swap(now, Relaxed) != now {
+                        // not at the next look of the timer
+                        unsafe { PostMessageW(BIN_DESK.load(Relaxed) as HWND, WM_TIMER, DESK_NOW, 0) };
+                    }
                 }
             }
         });
@@ -63,6 +100,8 @@ pub(super) fn is_bin(p: &std::path::Path) -> bool { p.file_name().is_some_and(|n
 /// The desktop's 2 s timer: the bin icon turns empty / full when its contents change, whoever emptied or filled it.
 pub(super) fn follow_bin(list: HWND) {
     if bin_hidden() { return; }
+    BIN_DESK.store(unsafe { GetAncestor(list, GA_ROOT) } as isize, Relaxed);
+    watch_bin();
     wake_bin_worker();
     let now = BIN_FULL.load(Relaxed);
     if now == 0 || BIN_SHOWN.replace(now) == now { return; }
@@ -506,6 +545,32 @@ mod tests {
         assert!(!hand_over_to_session_user(true, true, never));
     }
 
+    #[test]
+    fn a_watched_folder_tells_at_once() {
+        use std::{fs, sync::mpsc::channel, time::{Duration, Instant}};
+        let dir = std::env::temp_dir().join(format!("smooth-watch-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("$I1.txt"), "a").unwrap();
+        fs::write(dir.join("$R1.txt"), "b").unwrap();
+        let (tx, rx) = channel();
+        let d = dir.clone();
+        let t = std::thread::spawn(move || super::watch_folder(&d, || {
+            let left = fs::read_dir(&d).unwrap().count();
+            let _ = tx.send(left);
+            left > 0
+        }));
+        std::thread::sleep(Duration::from_millis(200));
+        let since = Instant::now();
+        fs::remove_file(dir.join("$I1.txt")).unwrap();
+        fs::remove_file(dir.join("$R1.txt")).unwrap();
+        loop {
+            if rx.recv_timeout(Duration::from_secs(5)).unwrap() == 0 { break; }
+        }
+        assert!(since.elapsed() < Duration::from_secs(1), "{:?}", since.elapsed());
+        t.join().unwrap();
+        fs::remove_dir(&dir).unwrap();
+        super::watch_folder(&dir, || panic!("there is no such folder"));
+    }
     #[test]
     fn bin_query_needed_only_when_unknown_or_stamp_changes() {
         let t1 = UNIX_EPOCH + Duration::from_secs(10);
