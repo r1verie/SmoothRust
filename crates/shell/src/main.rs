@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
-const HELP: &str = "smooth-desktop [option]
+const HELP: &str = "SmoothRust [option]
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --files [path]  the file manager
@@ -77,6 +77,7 @@ fn main() {
         permanent::SHELL => return wrapper::be(),
         autostart::FLAG => return autostart::run(),
         permanent::ON => std::process::exit(permanent::turn_on(arg(1)) as i32),
+        permanent::RENEW => std::process::exit(permanent::renew(arg(1)) as i32),
         permanent::OFF => std::process::exit(permanent::turn_off() as i32),
         _ => {}
     }

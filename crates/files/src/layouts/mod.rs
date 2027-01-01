@@ -122,7 +122,7 @@ impl Menu {
         });
         match result {
             Err(e) => report(h, e),
-            Ok(()) if id == SAVE => _ = crate::ask_box::message(h, t!("Расположение значков сохранено.", "Icon layout saved.", ar: "حُفظ تخطيط الرموز.", tw: "已儲存圖示版面配置。", zh: "图标布局已保存。", es: "Disposición de iconos guardada.", uk: "Розташування значків збережено.", fr: "Disposition des icônes enregistrée.", de: "Symbolanordnung gespeichert.", tr: "Simge düzeni kaydedildi.", pl: "Zapisano układ ikon."), "Smooth Desktop", MB_OK | MB_ICONINFORMATION),
+            Ok(()) if id == SAVE => _ = crate::ask_box::message(h, t!("Расположение значков сохранено.", "Icon layout saved.", ar: "حُفظ تخطيط الرموز.", tw: "已儲存圖示版面配置。", zh: "图标布局已保存。", es: "Disposición de iconos guardada.", uk: "Розташування значків збережено.", fr: "Disposition des icônes enregistrée.", de: "Symbolanordnung gespeichert.", tr: "Simge düzeni kaydedildi.", pl: "Zapisano układ ikon."), "SmoothRust", MB_OK | MB_ICONINFORMATION),
             Ok(()) => {
                 desk::relayout(list);
                 if let Err(e) = Store::local().and_then(|s| {

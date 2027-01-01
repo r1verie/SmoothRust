@@ -28,6 +28,9 @@ pub mod tray_menu;
 pub use smooth_shapes::{color, geom, rect, Rect};
 
 /// The one place the product name lives.
-pub const APP: &str = "Smooth Desktop";
-/// What it was called before.
+pub const APP: &str = "SmoothRust";
+/// Its name for Windows: the folder of its settings, the task that starts it. Nobody sees it, and it stays what it was, as
+/// settings, tasks and the shell that is set up on a computer go by it.
+pub const KEPT: &str = "Smooth Desktop";
+/// What it was called in the beginning.
 pub const WAS: &str = "Smooth";

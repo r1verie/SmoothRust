@@ -8,10 +8,10 @@ Start with [docs/DESIGN.md](docs/DESIGN.md); it is short and says which rules mu
 
 ```
 cargo build -p smooth-shell --profile fast     builds in seconds, runs like the release
-target\fast\smooth-desktop.exe --try           beside your taskbar, no keys taken
+target\fast\SmoothRust.exe --try           beside your taskbar, no keys taken
 ```
 
-Please use `--try` while working. If you do hide the taskbar and something goes wrong, `smooth-desktop --restore` brings it back.
+Please use `--try` while working. If you do hide the taskbar and something goes wrong, `SmoothRust --restore` brings it back.
 
 ## Before you send a change
 
@@ -20,7 +20,7 @@ cargo test --workspace
 ```
 
 - Logic belongs in `core`, with a test. A bug that can be tested gets a test that failed before the fix.
-- A change to a view comes with a picture: `smooth-desktop --render home out.png`, dark and light, and once with `pl`, since Polish texts are longer.
+- A change to a view comes with a picture: `SmoothRust --render home out.png`, dark and light, and once with `pl`, since Polish texts are longer.
 - Nothing may run while nothing happens. After a change to timers or animations, look at the processor time of an idle copy.
 - Anything near the taskbar must survive `taskkill /F` at any moment.
 - `unsafe` stays in `platform`, `compose` and the few window files of `shell`, close to the call that needs it.

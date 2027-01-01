@@ -14,7 +14,7 @@
 SmoothRust is a personal version of Smooth Desktop. The floating glass bar, Start, the quick search, the file explorer and the task manager come from there, and
 [its own page](../README.md) describes them. This page is about what is different here.
 
-The program still calls itself *Smooth Desktop*.
+The program is called *SmoothRust* too, and its file is `SmoothRust.exe`. Its settings stay in `%LOCALAPPDATA%\Smooth Desktop`, where Smooth Desktop keeps them as well.
 
 ## What it adds
 
@@ -46,7 +46,7 @@ The program still calls itself *Smooth Desktop*.
 
 ## SmoothRust Shell
 
-Normally Smooth Desktop runs on top of Windows Explorer, and everything is as before once you quit. With *Settings → General → SmoothRust Shell* it becomes the shell of
+Normally SmoothRust runs on top of Windows Explorer, and everything is as before once you quit. With *Settings → General → SmoothRust Shell* it becomes the shell of
 Windows instead: from the next sign-in on, Explorer is not started at all. It comes from Smooth Desktop, where it is called *Permanent mode*. SmoothRust adds more ways back.
 
 **If anything goes wrong, one of these brings Explorer back:**
@@ -78,7 +78,7 @@ cd SmoothRust
 cargo build --release -p smooth-shell
 ```
 
-The program is `target\release\smooth-desktop.exe`, one file with nothing beside it. Put it in a folder of its own and start it.
+The program is `target\release\SmoothRust.exe`, one file with nothing beside it. Put it in a folder of its own and start it.
 
 ## Good to know
 

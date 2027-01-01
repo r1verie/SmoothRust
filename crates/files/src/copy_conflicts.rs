@@ -94,7 +94,7 @@ fn ask(h: HWND, source: &Path, target: &Path, more: bool) -> Result<Option<(bool
     let title = t!("Файл уже существует", "File already exists", ar: "الملف موجود مسبقًا", ja: "ファイルは既に存在します", pt: "O arquivo já existe", zh: "文件已存在", cs: "Soubor již existuje", es: "El archivo ya existe", de: "Datei ist bereits vorhanden", fr: "Le fichier existe déjà", tr: "Dosya zaten var", tw: "檔案已存在", ko: "파일이 이미 있습니다", uk: "Файл уже існує", pl: "Plik już istnieje");
     let lines = [source.display().to_string(), format!("→ {}", target.display())];
     let buttons = [labels[1], labels[0], ask_box::cancel_label()];
-    let (picked, all) = ask_box::show(h, &ask_box::Ask { title: "Smooth Desktop", heading: title, lines: &lines, check: more.then_some(verify), buttons: &buttons, first: 1 });
+    let (picked, all) = ask_box::show(h, &ask_box::Ask { title: "SmoothRust", heading: title, lines: &lines, check: more.then_some(verify), buttons: &buttons, first: 1 });
     Ok(match picked { Some(0) => Some((true, all)), Some(1) => Some((false, all)), _ => None })
 }
 

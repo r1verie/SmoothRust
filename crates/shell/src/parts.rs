@@ -319,7 +319,7 @@ fn register(Kind(id, _, icon, name): &Kind, on: bool, exts: &[&str]) {
     let set = |key: &str, name: &str, text: &str| drop(util::reg_set_text(HKEY_CURRENT_USER, key, name, text));
     let types = format!(r"{key}\FileAssociations");
     set(&key, "ApplicationName", own(name));
-    set(&key, "ApplicationDescription", "Smooth Desktop");
+    set(&key, "ApplicationDescription", "SmoothRust");
     set(&key, "ApplicationIcon", icon);
     let before: Vec<_> = exts.iter().map(|e| opener(e)).collect();
     exts.iter().for_each(|e| set(&types, &format!(".{e}"), id));

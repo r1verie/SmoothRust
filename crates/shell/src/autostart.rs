@@ -52,7 +52,7 @@ enum What {
 /// Us, in any of our forms. A line may name a path with short names, so the end of it counts.
 fn own(line: &str) -> bool {
     let l = line.to_lowercase();
-    ["smooth-desktop", "smooth-shell", "smooth-keys"].iter().any(|n| l.contains(n))
+    ["smoothrust", "smooth-desktop", "smooth-shell", "smooth-keys"].iter().any(|n| l.contains(n))
 }
 /// The program at the beginning of a line.
 fn program(line: &str) -> Option<String> {
@@ -193,7 +193,7 @@ mod tests {
     }
     #[test]
     fn we_do_not_start_ourselves() {
-        assert!(own(r#""C:\Program Files\Smooth Desktop\smooth-desktop.exe""#) && own(r"C:\X\Smooth-Shell.exe") && !own(r"C:\Program Files\Smoothie\s.exe"));
+        assert!(own(r#""C:\Program Files\SmoothRust\smooth-desktop.exe""#) && own(r"C:\X\Smooth-Shell.exe") && own(r"C:\X\SmoothRust.exe --files") && !own(r"C:\Program Files\Smoothie\s.exe"));
         assert!(all().iter().all(|w| matches!(w, What::Line(l) | What::File(l) if !own(l))));
     }
 }

@@ -115,7 +115,7 @@ pub fn question(back: fn()) {
         let _ = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         let text = format!("{} {KEYS}.", own("Without an answer, Windows Explorer comes back at your next sign-in. To get it back at any moment, press"));
         let back_too = own("Bring Windows Explorer back\nSmoothRust Shell is turned off");
-        let answer = rust_explorer::question(smooth_core::APP, own("Keep Smooth Desktop as the desktop of Windows?"), &text, &[own("Keep it"), back_too, own("Decide later")]);
+        let answer = rust_explorer::question(smooth_core::APP, own("Keep SmoothRust as the desktop of Windows?"), &text, &[own("Keep it"), back_too, own("Decide later")]);
         match answer {
             Ok(Some(0)) => {
                 crate::permanent::keep();

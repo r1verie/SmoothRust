@@ -20,4 +20,4 @@ jobs:
       # What does not need a desktop with a taskbar.
       - run: cargo test --locked -p smooth-core -p smooth-motion -p smooth-shapes -p winrust-common
       - run: cargo build --profile fast --locked -p smooth-shell
-      - run: target\fast\smooth-desktop.exe --version
+      - run: target\fast\SmoothRust.exe --version

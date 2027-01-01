@@ -130,7 +130,7 @@ pub fn open() -> bool { LOOK.with_borrow(|l| l.as_ref().is_some_and(|l| !l.leavi
 pub fn owns_focus(h: HWND) -> bool {
     LOOK.try_with(|l| l.try_borrow().is_ok_and(|v| v.as_ref().is_some_and(|l| l.win == h || unsafe { IsChild(l.win, h) != 0 }))).unwrap_or(false)
 }
-/// What the space bar does. The settings of Smooth Desktop leave a mark for the second and the third.
+/// What the space bar does. The settings of SmoothRust leave a mark for the second and the third.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Way { Both, Hold, Press }
 fn way() -> Way {

@@ -1,4 +1,4 @@
-//! Smooth Desktop in place of Explorer, as the shell of Windows. Whoever is at the top of it holds a named object for as
+//! SmoothRust in place of Explorer, as the shell of Windows. Whoever is at the top of it holds a named object for as
 //! long as it lasts (`smooth_platform::shell`).
 use std::sync::OnceLock;
 

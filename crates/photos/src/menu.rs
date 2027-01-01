@@ -54,7 +54,7 @@ pub(crate) fn file(hwnd: HWND, act: KeyAction) {
     } else if act == KeyAction::LockScreen {
         rust_explorer::lock_screen::set(hwnd, &p);
     } else if let Err(e) = background(&path) {
-        unsafe { MessageBoxW(hwnd, wide(&e.to_string()).as_ptr(), wide("Smooth Desktop").as_ptr(), MB_OK | MB_ICONWARNING) };
+        unsafe { MessageBoxW(hwnd, wide(&e.to_string()).as_ptr(), wide("SmoothRust").as_ptr(), MB_OK | MB_ICONWARNING) };
     }
 }
 

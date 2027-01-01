@@ -53,7 +53,7 @@ struct Dialog {
 impl Dialog {
     /// The page's callback gets `self` by address: it must not move while the box is open.
     fn page(&self, heading: &str, content: &str, icon: PCWSTR, copy: bool) -> Page {
-        let texts = [w("Smooth Desktop"), w(heading), w(content), w(t!("Копировать", "Copy", ar: "نسخ", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製", ko: "복사", uk: "Копіювати", pl: "Kopiuj"))];
+        let texts = [w("SmoothRust"), w(heading), w(content), w(t!("Копировать", "Copy", ar: "نسخ", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製", ko: "복사", uk: "Копіювати", pl: "Kopiuj"))];
         let button = if copy { vec![TASKDIALOG_BUTTON { nButtonID: FIRST_ID, pszButtonText: texts[3].as_ptr() }] } else { vec![] };
         let config = TASKDIALOGCONFIG {
             cbSize: size_of::<TASKDIALOGCONFIG>() as u32,

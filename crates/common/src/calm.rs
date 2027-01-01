@@ -21,7 +21,7 @@ const MARK: MEMORY_PRIORITY = MEMORY_PRIORITY_MEDIUM;
 /// On top of `eco::KEEP`: file managers may be copying; what runs in a terminal is not seen as a window of its own.
 const KEEP_TOO: &[&str] = &[
     "explorer.exe", "rust-explorer.exe", "applicationframehost.exe", "windowsterminal.exe", "openconsole.exe", "conhost.exe", "cmd.exe",
-    "powershell.exe", "pwsh.exe", "smooth-desktop.exe",
+    "powershell.exe", "pwsh.exe", "smoothrust.exe", "smooth-desktop.exe",
 ];
 
 /// The switch file (rtaskmgr's Speed page writes it, topbar's thread acts on it).

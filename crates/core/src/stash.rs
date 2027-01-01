@@ -185,7 +185,7 @@ pub fn is_shot(program: &str, keys: Option<u64>) -> bool {
         "fscapture",
         "winsnap",
     ];
-    const HELPERS: [&str; 8] = ["smooth-desktop", "", "explorer", "csrss", "svchost", "dllhost", "shellexperiencehost", "applicationframehost"];
+    const HELPERS: [&str; 9] = ["smoothrust", "smooth-desktop", "", "explorer", "csrss", "svchost", "dllhost", "shellexperiencehost", "applicationframehost"];
     TAKERS.iter().any(|t| p.starts_with(t)) || HELPERS.contains(&p) && keys.is_some_and(|s| s <= 60)
 }
 

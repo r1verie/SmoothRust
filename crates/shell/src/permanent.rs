@@ -24,6 +24,8 @@ pub const SHELL: &str = "--shell";
 pub const INTERCEPT: &str = "--intercept-explorer";
 pub const ON: &str = "--permanent-on";
 pub const OFF: &str = "--permanent-off";
+/// The shell that is set up becomes one of this version, and runs this file from the next sign-in on.
+pub const RENEW: &str = "--permanent-renew";
 const TASKMGR: &str = crate::instead::FLAG;
 
 const NT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
@@ -308,7 +310,7 @@ fn script(sid: &str, exe: &Path) -> String {
         .collect();
     format!(
         "@echo off\r\n\
-         rem Smooth Desktop, permanent mode: this brings Windows Explorer and its Task Manager back.\r\n\
+         rem SmoothRust, permanent mode: this brings Windows Explorer and its Task Manager back.\r\n\
          rem Run it from anywhere, also from a command prompt. It changes the registry only.\r\n\
          setlocal\r\n\
          set \"PATH=%SystemRoot%\\System32;%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\"\r\n\
@@ -339,11 +341,12 @@ fn script(sid: &str, exe: &Path) -> String {
          :explorer\r\n\
          rem 4. Only now\r\n\
          if defined AUTO (\r\n\
-         \x20 shutdown /r /t 8 /c \"Smooth Desktop did not start. Windows restarts with its own desktop.\"\r\n\
+         \x20 shutdown /r /t 8 /c \"SmoothRust did not start. Windows restarts with its own desktop.\"\r\n\
          \x20 exit /b\r\n\
          )\r\n\
          taskkill /f /im smooth-shell.exe >nul 2>&1\r\n\
          taskkill /f /im ShellAppRuntime.exe >nul 2>&1\r\n\
+         taskkill /f /im SmoothRust.exe >nul 2>&1\r\n\
          taskkill /f /im smooth-desktop.exe >nul 2>&1\r\n\
          start \"\" \"%SystemRoot%\\explorer.exe\"\r\n\
          echo Windows Explorer is back. It is best to sign out once.\r\n"
@@ -443,6 +446,64 @@ fn set_up(r: &Reg, sid: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// With the rights of an administrator. What Windows is told about its shell stays as it is; if anything fails the shell
+/// that was there goes on.
+pub fn renew(sid: &str) -> Outcome {
+    if !winrust_common::proc::elevated() || user().as_deref() != Some(sid) {
+        return Outcome::Account;
+    }
+    if !chosen() {
+        return Outcome::Refused;
+    }
+    match bring_up_to_date(sid) {
+        Ok(()) => {
+            log_install("SmoothRust Shell renewed.");
+            Outcome::Done
+        }
+        Err(e) => {
+            log_install(&format!("Not renewed: {}", e.message()));
+            Outcome::Failed
+        }
+    }
+}
+fn bring_up_to_date(sid: &str) -> Result<()> {
+    let (me, to) = (std::env::current_exe()?, wrapper());
+    let next = to.with_extension("new.exe");
+    std::fs::copy(&me, &next).map_err(wrong)?;
+    if !(0..3).any(|_| crate::update::works(&next)) {
+        let _ = std::fs::remove_file(&next);
+        return Err(wrong("the copy does not start"));
+    }
+    stage("Replace shell executable", replace(&next, &to))?;
+    let kept = install::protected("rollback.bat");
+    stage("Protect rollback script", guard_file(&kept, &script(sid, &to)))?;
+    stage("Register rollback task", task::add_high(ROLLBACK, &to.to_string_lossy(), OFF))?;
+    stage("Register sign-in recovery task", task::add_system(RESCUE, &system("cmd.exe").to_string_lossy(), &rescue(&kept)))?;
+    stage("Set the program", point(&Reg::real(), &me))?;
+    install::keys_renew();
+    Ok(())
+}
+/// Both lie in the same folder, so the place is never left with half a file. The one that runs can be renamed.
+fn replace(next: &Path, to: &Path) -> Result<()> {
+    let old = to.with_extension("old.exe");
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(to, &old).map_err(wrong)?;
+    std::fs::rename(next, to).map_err(|e| {
+        let _ = std::fs::rename(&old, to);
+        wrong(e)
+    })
+}
+/// The program that the shell runs, and that opens folders where ours does.
+fn point(r: &Reg, program: &Path) -> Result<()> {
+    for class in FOLDERS {
+        let key = r.folder(class);
+        if crate::parts::ours(r.user.0, &key) == Some(true) {
+            util::reg_set_text(r.user.0, &format!(r"{key}\command"), "", &format!("\"{}\" {} \"%1\"", program.display(), crate::parts::FILES))?;
+        }
+    }
+    util::reg_set_text(r.user.0, &r.mine(OWN), "Program", &program.to_string_lossy())
+}
 /// At sign-in Windows invokes the protected recovery script to check the shell.
 fn rescue(script: &Path) -> String {
     let s = script.display();
@@ -489,7 +550,7 @@ fn undo(r: &Reg) -> bool {
 pub fn clean() {
     if !taken() {
         let _ = task::remove(ROLLBACK);
-        for f in ["smooth-shell.exe", "smooth-shell.old.exe", "rollback.bat"] {
+        for f in ["smooth-shell.exe", "smooth-shell.old.exe", "smooth-shell.new.exe", "rollback.bat"] {
             let _ = std::fs::remove_file(install::protected(f));
         }
     }
@@ -549,6 +610,36 @@ pub fn back() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_renewed_shell_runs_the_new_file_and_nothing_else_changes() {
+        let t = Small::new("renew");
+        take(&t.0, Path::new(r"C:\Program Files\Smooth\smooth-shell.exe"), Path::new(r"C:\Some folder\smooth-desktop.exe"), true).unwrap();
+        t.0.set_trial(Trial::Kept).unwrap();
+        let before = t.all();
+        point(&t.0, Path::new(r"C:\Some folder\SmoothRust.exe")).unwrap();
+        // Only these four say something else now.
+        let after = t.all();
+        assert_eq!(after.iter().filter(|l| !before.contains(l)).count(), 4);
+        assert!(after.len() == before.len() && t.0.trial() == Trial::Kept);
+        let text = |key: &str, name: &str| util::reg_text(HKEY_CURRENT_USER, key, name);
+        assert_eq!(text(&t.0.mine(OWN), "Program").as_deref(), Some(r"C:\Some folder\SmoothRust.exe"));
+        for class in FOLDERS {
+            assert_eq!(text(&format!(r"{}\command", t.0.folder(class)), "").as_deref(), Some(r#""C:\Some folder\SmoothRust.exe" --files "%1""#));
+        }
+    }
+    #[test]
+    fn the_file_of_the_shell_is_replaced_or_stays() {
+        let d = std::env::temp_dir().join(format!("smooth-renew-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (next, to) = (d.join("s.new.exe"), d.join("s.exe"));
+        std::fs::write(&to, "1").unwrap();
+        assert!(replace(&next, &to).is_err() && std::fs::read(&to).unwrap() == b"1");
+        std::fs::write(&next, "2").unwrap();
+        replace(&next, &to).unwrap();
+        assert!(std::fs::read(&to).unwrap() == b"2" && !next.exists() && std::fs::read(d.join("s.old.exe")).unwrap() == b"1");
+        let _ = std::fs::remove_dir_all(d);
+    }
 
     struct Small(Reg, String);
     impl Small {

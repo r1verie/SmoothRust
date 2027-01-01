@@ -249,10 +249,10 @@ pub(crate) fn message(h: HWND, text: &str, title: &str, flags: u32) -> i32 {
     if flags & 0xF0 != 0 { unsafe { MessageBeep(flags & 0xF0) }; }
     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
     // A name in the title bar is no title for the text: then the text speaks for itself.
-    let ours = title == "Smooth Desktop";
+    let ours = title == "SmoothRust";
     let (heading, lines) = if ours { (lines.first().cloned().unwrap_or_default(), lines.get(1..).unwrap_or_default().to_vec()) } else { (title.to_owned(), lines) };
     let first = (flags & MB_DEFBUTTON2 != 0 && buttons.len() > 1) as usize;
-    let (picked, _) = show(h, &Ask { title: if ours { title } else { "Smooth Desktop" }, heading: &heading, lines: &lines, check: None, buttons: &buttons, first });
+    let (picked, _) = show(h, &Ask { title: if ours { title } else { "SmoothRust" }, heading: &heading, lines: &lines, check: None, buttons: &buttons, first });
     picked.map_or(closed, |i| ids[i])
 }
 
@@ -293,9 +293,9 @@ mod tests {
         ui::init_scale();
         let lines = [r"C:\Users\Public\Desktop\EFI.zip".to_string(), r"→ C:\Users\Public\Downloads\a folder with quite a long name in it\and one more of them\EFI.zip".to_string()];
         match env::var("ASK_BOX").as_deref() {
-            Ok("1") => _ = show(ptr::null_mut(), &Ask { title: "Smooth Desktop", heading: "File already exists", lines: &lines, check: Some("Apply to all remaining conflicts"), buttons: &["Replace", "Skip", "Cancel"], first: 1 }),
+            Ok("1") => _ = show(ptr::null_mut(), &Ask { title: "SmoothRust", heading: "File already exists", lines: &lines, check: Some("Apply to all remaining conflicts"), buttons: &["Replace", "Skip", "Cancel"], first: 1 }),
             Ok("2") => _ = message(ptr::null_mut(), "Are you sure you want to permanently delete \"EFI.zip\"?", "Delete File", MB_YESNO | MB_DEFBUTTON2),
-            _ => _ = message(ptr::null_mut(), "Could not delete: C:\\a\\b.txt: Access is denied. (os error 5)", "Smooth Desktop", MB_OK),
+            _ => _ = message(ptr::null_mut(), "Could not delete: C:\\a\\b.txt: Access is denied. (os error 5)", "SmoothRust", MB_OK),
         }
     }
 }

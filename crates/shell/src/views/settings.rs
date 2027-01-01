@@ -345,7 +345,7 @@ fn rows(l: &mut List, p: Page) {
             if p.asks() {
                 l.section(tr("One more step"));
                 l.note(if p.on {
-                    tr("Smooth Desktop takes over at your next sign-in.")
+                    tr("SmoothRust takes over at your next sign-in.")
                 } else {
                     tr("SmoothRust Shell is off. Windows Explorer comes back with the next sign-in.")
                 });
@@ -377,9 +377,9 @@ fn rows(l: &mut List, p: Page) {
             if p.fixed() {
                 // The shell runs from a place of its own.
             } else if st.installed {
-                l.button(tr("Smooth Desktop is installed"), &crate::install::home().to_string_lossy(), tr("Uninstall"), Act::Install(false));
+                l.button(tr("SmoothRust is installed"), &crate::install::home().to_string_lossy(), tr("Uninstall"), Act::Install(false));
             } else {
-                l.button(tr("Install Smooth Desktop"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install(true));
+                l.button(tr("Install SmoothRust"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install(true));
             }
             l.switch(tr("SmoothRust Shell"), if p.busy { tr("Windows asks for permission") } else { tr("Stops Explorer at sign-in to save RAM and CPU") }, p.on, Act::Permanent(!p.on));
             if p.active && p.trial {
@@ -393,7 +393,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Replace Start"), "", cfg.general.win_key, |c| c.general.win_key ^= true);
             if !cfg.general.replace_taskbar {
-                l.note(tr("The bar is off. To get back here, start Smooth Desktop once more."));
+                l.note(tr("The bar is off. To get back here, start SmoothRust once more."));
             }
             l.toggle(tr("Replace File Explorer"), tr("Folders and Win+E open the built-in file manager"), cfg.general.own_files, |c| c.general.own_files ^= true);
             }
@@ -747,7 +747,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
-            l.note(tr("Login codes are forgotten when Smooth Desktop closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+            l.note(tr("Login codes are forgotten when SmoothRust closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));

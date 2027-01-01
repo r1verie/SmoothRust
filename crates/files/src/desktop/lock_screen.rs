@@ -31,7 +31,7 @@ unsafe extern "system" fn look(_: HWND, _: u32, id: usize, _: u32) {
     let (Some(job), Some(result)) = (JOB.take(), result) else { return };
     let owner = if unsafe { IsWindow(job.owner) } != 0 { job.owner } else { ptr::null_mut() };
     match result {
-        Ok(Ok(())) => _ = ask_box::message(owner, &said(&job.name), "Smooth Desktop", MB_OK),
+        Ok(Ok(())) => _ = ask_box::message(owner, &said(&job.name), "SmoothRust", MB_OK),
         Ok(Err(e)) => warn(owner, &e),
         Err(_) => {}
     }

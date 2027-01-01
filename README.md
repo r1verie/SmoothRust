@@ -293,7 +293,7 @@ computer and nothing else. It can be switched off, and leaves out what password 
 Get [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then:
 
 ```
-cargo build --release -p smooth-shell       target\release\smooth-desktop.exe
+cargo build --release -p smooth-shell       target\release\SmoothRust.exe
 cargo test --workspace
 ```
 

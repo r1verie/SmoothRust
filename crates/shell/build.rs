@@ -26,11 +26,11 @@ fn main() {
     let mut r = winresource::WindowsResource::new();
     r.set_icon("res/smooth-desktop.ico")
         .set_manifest_file("res/smooth-desktop.manifest")
-        .set("ProductName", "Smooth Desktop")
-        .set("FileDescription", "Smooth Desktop")
-        .set("CompanyName", "Smooth Desktop")
-        .set("OriginalFilename", "smooth-desktop.exe")
-        .set("InternalName", "smooth-desktop")
+        .set("ProductName", "SmoothRust")
+        .set("FileDescription", "SmoothRust")
+        .set("CompanyName", "SmoothRust")
+        .set("OriginalFilename", "SmoothRust.exe")
+        .set("InternalName", "SmoothRust")
         .set("LegalCopyright", "Smooth contributors, GPL-3.0. Files and Task Manager: (c) 2026 Lemxy, MIT or Apache-2.0");
     // The windows of the file manager (1) and the task manager (2), one icon for each look: see winrust_common::icons.
     for (part, id) in [("files", 120), ("tasks", 220)] {

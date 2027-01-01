@@ -71,7 +71,7 @@ pub(super) fn rows() -> Vec<Row> {
     for id in OURS {
         let Some((name, types)) = registered(id) else { continue };
         if rows.is_empty() {
-            rows.push(Row::Header("Smooth Desktop".into()));
+            rows.push(Row::Header("SmoothRust".into()));
         }
         let ours = types.iter().filter(|t| is_ours(id, choice(t).as_deref(), ask(&format!(".{t}"), ASSOCSTR_PROGID).as_deref())).count();
         rows.push(Row::Hint(

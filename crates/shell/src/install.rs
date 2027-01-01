@@ -2,7 +2,7 @@
 //! All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
 use smooth_core::i18n::tr;
-use smooth_core::{APP, WAS};
+use smooth_core::{APP, KEPT, WAS};
 use smooth_platform::{apps, task, taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -34,7 +34,7 @@ fn wrong(m: impl std::fmt::Display) -> Error {
 /// Call it before anything reads the settings.
 pub fn renamed() {
     if std::env::var_os("SMOOTH_HOME").is_none() {
-        let (from, to) = (folder("LOCALAPPDATA", WAS), folder("LOCALAPPDATA", APP));
+        let (from, to) = (folder("LOCALAPPDATA", WAS), folder("LOCALAPPDATA", KEPT));
         move_folder(&from, &to);
     }
 }
@@ -59,45 +59,45 @@ pub fn renamed_autostart() {
 }
 
 pub fn autostart() -> bool {
-    task::on(APP) || listed()
+    task::on(KEPT) || listed()
 }
 fn listed() -> bool {
-    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
+    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, KEPT).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
+    !off && util::reg_text(HKEY_CURRENT_USER, RUN, KEPT).is_some()
 }
 pub fn set_autostart(on: bool) -> Done {
     if on {
         start_with_windows(&exe().to_string_lossy())
     } else {
         unlist();
-        task::remove(APP)
+        task::remove(KEPT)
     }
 }
 /// The same with the rights of an administrator, after a question of Windows. A task that was made with them, as when
 /// Permanent mode ended or the program was once started that way, does not let its own user take it away.
 pub fn end_autostart_as_admin() -> bool {
-    let Some(name) = task::full_name(APP) else { return false };
+    let Some(name) = task::full_name(KEPT) else { return false };
     let _ = crate::permanent::elevated(&folder("SystemRoot", r"System32\schtasks.exe"), &format!("/Delete /TN \"{name}\" /F"));
     !autostart()
 }
 fn unlist() {
-    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
-    util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, KEPT);
+    util::reg_delete(HKEY_CURRENT_USER, RUN, KEPT);
 }
 pub fn start_with_windows(path: &str) -> Done {
-    if task::add(APP, path).is_ok() {
+    if task::add(KEPT, path).is_ok() {
         unlist();
         return Ok(());
     }
-    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
-    util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, KEPT);
+    util::reg_set_text(HKEY_CURRENT_USER, RUN, KEPT, &format!("\"{path}\""))
 }
 /// An entry from before becomes a task, for the same file.
 pub fn hurry_autostart() {
     if !listed() {
         return;
     }
-    if let Some(line) = util::reg_text(HKEY_CURRENT_USER, RUN, APP) {
+    if let Some(line) = util::reg_text(HKEY_CURRENT_USER, RUN, KEPT) {
         let _ = start_with_windows(line.trim().trim_matches('"'));
     }
 }
@@ -221,18 +221,29 @@ pub(crate) fn keys_end() {
 fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
-const FILE: &str = "smooth-desktop.exe";
+const FILE: &str = "SmoothRust.exe";
+/// Under this name it was installed before.
+const FORMER: &str = "smooth-desktop.exe";
 /// Where the installed copy is, or will be: what Installed apps says, as long as there is one, so that it never is there twice.
 pub fn home() -> PathBuf {
     let known = util::reg_text(HKEY_CURRENT_USER, REMOVE, "InstallLocation").map(PathBuf::from);
-    known.filter(|d| d.is_absolute() && d.join(FILE).is_file()).unwrap_or_else(|| folder("LOCALAPPDATA", r"Programs\Smooth Desktop"))
+    known.filter(|d| d.is_absolute() && (d.join(FILE).is_file() || d.join(FORMER).is_file())).unwrap_or_else(|| folder("LOCALAPPDATA", r"Programs\SmoothRust"))
 }
 /// Windows does not care about capital letters in paths.
 fn same(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
 }
 fn shortcut() -> PathBuf {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth Desktop.lnk")
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\SmoothRust.lnk")
+}
+/// An installed copy under the former name goes with its shortcut. Only ever from our own folder.
+fn former_goes() {
+    let file = home().join(FORMER);
+    if !file.is_file() || same(&exe(), &file) {
+        return;
+    }
+    let _ = std::fs::remove_file(folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth Desktop.lnk"));
+    let _ = std::fs::remove_file(file);
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
@@ -244,7 +255,7 @@ fn stop(file: &Path) -> Done {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(wrong(tr("Smooth Desktop is still running")))
+    Err(wrong(tr("SmoothRust is still running")))
 }
 
 /// Whether this is the installed copy, and not one that runs from where it was downloaded to.
@@ -282,6 +293,7 @@ pub fn install() -> Done {
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
+    former_goes();
     if moves {
         // From now on Windows starts the installed copy, not the downloaded one.
         if autostart() {
@@ -302,7 +314,7 @@ pub fn updated() {
 /// Undo all of it. Settings and lists are deleted only when the user says so.
 pub fn uninstall() -> Done {
     let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) };
-    if ask(tr("Remove Smooth Desktop from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if ask(tr("Remove SmoothRust from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
     let place = home();
@@ -323,6 +335,7 @@ pub fn uninstall() -> Done {
         std::thread::sleep(Duration::from_secs(2));
     }
     let _ = std::fs::remove_file(shortcut());
+    former_goes();
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
     let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
@@ -331,7 +344,7 @@ pub fn uninstall() -> Done {
     } else if ours {
         smooth_core::store::forget(&util::data_dir());
     }
-    ask(tr("Smooth Desktop has been removed."), MB_OK | MB_ICONINFORMATION);
+    ask(tr("SmoothRust has been removed."), MB_OK | MB_ICONINFORMATION);
     if same(&exe(), &to) {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
@@ -349,7 +362,7 @@ pub fn failed(e: &Error) {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth Desktop"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(e.message()), w!("SmoothRust"), MB_OK | MB_ICONERROR);
     }
 }
 

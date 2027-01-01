@@ -22,7 +22,7 @@ impl App {
                 return;
             }
             Act::Explorer => {
-                if self.confirm(t!("Вернуть Проводник Windows как рабочий стол? SmoothRust Shell будет выключен, а окна Smooth Desktop закроются.", "Bring Windows Explorer back as the desktop? SmoothRust Shell is turned off, and the windows of Smooth Desktop close.")) {
+                if self.confirm(t!("Вернуть Проводник Windows как рабочий стол? SmoothRust Shell будет выключен, а окна SmoothRust закроются.", "Bring Windows Explorer back as the desktop? SmoothRust Shell is turned off, and the windows of SmoothRust close.")) {
                     winrust_common::permanent::go_back();
                 }
                 return;

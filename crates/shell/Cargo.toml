@@ -8,7 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "smooth-desktop"
+name = "SmoothRust"
 path = "src/main.rs"
 
 [features]

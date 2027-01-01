@@ -17,10 +17,10 @@ jobs:
       - run: cargo test --locked -p smooth-core -p smooth-motion -p smooth-shapes
       - run: cargo build --release --locked -p smooth-shell
       - run: |
-          target\release\smooth-desktop.exe --version
-          copy target\release\smooth-desktop.exe smooth-desktop-arm64.exe
+          target\release\SmoothRust.exe --version
+          copy target\release\SmoothRust.exe SmoothRust-arm64.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: smooth-desktop-arm64
-          path: smooth-desktop-arm64.exe
+          name: SmoothRust-arm64
+          path: SmoothRust-arm64.exe
           if-no-files-found: error

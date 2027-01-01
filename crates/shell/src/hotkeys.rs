@@ -18,7 +18,7 @@ pub struct Recording {
 }
 
 const FEW: &str = "Use two of Ctrl, Alt and Shift, or the Windows key";
-const WINDOWS: &str = "Windows or Smooth Desktop uses these keys";
+const WINDOWS: &str = "Windows or SmoothRust uses these keys";
 const OTHER: &str = "Another program uses these keys";
 const DOUBLE: &str = "Another shortcut of yours has these keys";
 const FULL: &str = "There is no room for more shortcuts";

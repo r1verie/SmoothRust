@@ -333,7 +333,7 @@ fn back(why: Why) {
     }
     let clean = permanent::back();
     note(if clean { "undone" } else { "undone for this user; the rest needs an administrator" });
-    for p in winrust_common::proc::list().into_iter().filter(|(p, n)| *p != std::process::id() && (n.to_lowercase().starts_with("smooth-desktop") || n.eq_ignore_ascii_case("ShellAppRuntime.exe"))) {
+    for p in winrust_common::proc::list().into_iter().filter(|(p, n)| *p != std::process::id() && (ours(n) || n.eq_ignore_ascii_case("ShellAppRuntime.exe"))) {
         winrust_common::proc::kill(p.0);
     }
     shell::release();
@@ -352,11 +352,17 @@ fn back(why: Why) {
     }
     smooth_core::i18n::set_language(util::system_look().language);
     let text = match why {
-        Why::Unanswered => own("Nobody chose to keep Smooth Desktop as the desktop of Windows, so Windows Explorer is back. SmoothRust Shell is off."),
-        Why::Safe => own("Windows runs in Safe Mode, so Windows Explorer is back. SmoothRust Shell is off. You can turn it on again in the settings of Smooth Desktop."),
-        _ => tr("Smooth Desktop did not work as the desktop of Windows, so Windows Explorer is back. SmoothRust Shell is off."),
+        Why::Unanswered => own("Nobody chose to keep SmoothRust as the desktop of Windows, so Windows Explorer is back. SmoothRust Shell is off."),
+        Why::Safe => own("Windows runs in Safe Mode, so Windows Explorer is back. SmoothRust Shell is off. You can turn it on again in the settings of SmoothRust."),
+        _ => tr("SmoothRust did not work as the desktop of Windows, so Windows Explorer is back. SmoothRust Shell is off."),
     };
     let _ = unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(smooth_core::APP), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
+}
+
+/// The program, under its name or the one it had before.
+fn ours(name: &str) -> bool {
+    let n = name.to_lowercase();
+    ["smoothrust", "smooth-desktop"].iter().any(|o| n.starts_with(o))
 }
 
 /// Is this the copy that Windows starts as its shell?
@@ -372,6 +378,11 @@ mod tests {
         let (mut t, now) = (Tries::new(2, Duration::from_secs(60)), Instant::now());
         assert!(t.again(now) && t.again(now) && !t.again(now));
         assert!(t.again(now + Duration::from_secs(61)));
+    }
+    #[test]
+    fn both_names_are_ours() {
+        assert!(ours("SmoothRust.exe") && ours("SmoothRust.old2.exe") && ours("smooth-desktop.exe"));
+        assert!(!ours("smooth-shell.exe") && !ours("smooth-keys.exe") && !ours("explorer.exe"));
     }
     #[test]
     fn a_program_and_what_it_ends_with() {
