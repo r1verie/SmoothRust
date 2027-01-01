@@ -12,6 +12,7 @@ pub mod notepad;
 pub mod player;
 pub mod record;
 pub mod regedit;
+pub mod terminal;
 mod regperm;
 mod regsearch;
 mod richedit;

@@ -128,6 +128,10 @@ or a deletion takes away is kept as a `.reg` file first (*File*, *Show the backu
 **Smooth Disks** shows the drives and how they are divided, as a list and as a picture. It changes names and letters and makes a new volume in free space. Whatever
 could erase something, like formatting, is left to the Disk Management of Windows, one button away.
 
+**Smooth Terminal** is a window for PowerShell and Command Prompt. Both are those of Windows, and everything in them works as you know it. <kbd>Ctrl</kbd>+<kbd>C</kbd>
+copies what you selected and stops a command when nothing is, <kbd>Ctrl</kbd>+<kbd>V</kbd> pastes and asks first when several lines would run at once,
+<kbd>Ctrl</kbd> with the wheel changes the size of the text. Right-click for the rest, such as which of the two a new window starts with.
+
 **PC Settings** has the everyday settings of Windows in one quick window: display, sound (also for each app), power and storage, network and Wi-Fi, Bluetooth, installed
 apps, default apps, Windows Update, security, light and dark, desktop icons, wallpapers and the lock screen, what programs add to the right-click menu, and what is in this
 PC. It turns protection on, never off: for that it opens Windows Security. <kbd>Ctrl</kbd>+<kbd>K</kbd> searches them. A new resolution or refresh rate goes back after 15 seconds unless you keep it. The settings of
@@ -307,7 +311,8 @@ cargo test --workspace
 
 Free software under the [GNU GPL, version 3](LICENSE). Smooth Desktop is a changed version of [Smooth](https://github.com/fursonek/smooth) by fursonek and its contributors
 (GPL-3.0), changed since December 2026. The explorer, the task manager and what they share come from [WinRust](https://github.com/HuhDept/WinRust), © 2026 Lemxy, MIT or
-Apache-2.0 ([licenses/winrust](licenses/winrust)), and are changed as well. Thank you both. Problems with this version belong
+Apache-2.0 ([licenses/winrust](licenses/winrust)), and are changed as well. The terminal understands programs with the core of
+[Alacritty](https://github.com/alacritty/alacritty), Apache-2.0 ([licenses/alacritty_terminal](licenses/alacritty_terminal)). Thank you all. Problems with this version belong
 [here](https://github.com/laroping/smooth-desktop/issues), not there.
 
 `motion`, `shapes` and `compose` can be used in anything, under MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
