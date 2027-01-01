@@ -18,13 +18,15 @@ pub struct Look {
     pub bg: u32,
     pub text: u32,
     pub chosen: u32,
+    /// What was looked for.
+    pub found: u32,
     sixteen: &'static [u32; 16],
 }
 
 pub fn look() -> Look {
     let p = pal();
     let light = (p.bg & 255) + (p.bg >> 8 & 255) + (p.bg >> 16 & 255) > 380;
-    Look { bg: p.bg, text: p.text, chosen: mix(p.bg, p.accent, 0.38), sixteen: if light { &LIGHT } else { &DARK } }
+    Look { bg: p.bg, text: p.text, chosen: mix(p.bg, p.accent, 0.38), found: mix(p.bg, rgb(235, 170, 40), if light { 0.45 } else { 0.38 }), sixteen: if light { &LIGHT } else { &DARK } }
 }
 
 impl Look {

@@ -17,9 +17,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-/// There is something new to be seen.
+/// There is something new to be seen. In this and the others `wParam` is the number of the session.
 pub const WM_NEWS: u32 = WM_APP + 40;
-/// The program has ended; `wParam`: with which number. `lParam`: which of them.
+/// The program has ended; `lParam`: with which number.
 pub const WM_ENDED: u32 = WM_APP + 41;
 /// It has another name for itself, see `name`.
 pub const WM_NAMED: u32 = WM_APP + 42;
@@ -33,6 +33,7 @@ const KEPT: usize = 10_000;
 
 pub struct Ear {
     hwnd: isize,
+    number: usize,
     /// The window was told and has not looked yet.
     told: AtomicBool,
     keys: Sender<Vec<u8>>,
@@ -44,7 +45,7 @@ pub struct Listener(Arc<Ear>);
 
 impl Ear {
     fn post(&self, msg: u32) {
-        unsafe { PostMessageW(self.hwnd as HWND, msg, 0, 0) };
+        unsafe { PostMessageW(self.hwnd as HWND, msg, self.number, 0) };
     }
     fn news(&self) {
         if !self.told.swap(true, AcqRel) {
@@ -90,6 +91,8 @@ pub struct Session {
     pty: Option<Pty>,
     begun: Instant,
     pub number: usize,
+    /// What the program was told its window has.
+    size: Size,
     pub over: bool,
 }
 
@@ -101,7 +104,7 @@ impl Session {
     /// `cell`: the size of one place in pixels.
     pub fn start(h: HWND, shell: Shell, folder: Option<&Path>, size: Size, cell: (i32, i32), number: usize) -> Session {
         let (keys, typed) = channel();
-        let ear = Arc::new(Ear { hwnd: h as isize, told: AtomicBool::new(false), keys, size: AtomicUsize::new(0), name: Mutex::new(None), copied: Mutex::new(None) });
+        let ear = Arc::new(Ear { hwnd: h as isize, number, told: AtomicBool::new(false), keys, size: AtomicUsize::new(0), name: Mutex::new(None), copied: Mutex::new(None) });
         let text = Arc::new(FairMutex::new(Text { term: Term::new(config(), &size, Listener(ear.clone())), reader: Processor::new() }));
         let hear = Hear {
             read: {
@@ -116,12 +119,13 @@ impl Session {
                 let h = h as isize;
                 move |code| {
                     std::thread::sleep(Duration::from_millis(60)); // its last words are still on the way
-                    unsafe { PostMessageW(h as HWND, WM_ENDED, code as usize, number as isize) };
+                    unsafe { PostMessageW(h as HWND, WM_ENDED, number, code as isize) };
                 }
             },
         };
-        let pty = pty::start(&shell.command(), folder, (size.0, size.1), typed, hear);
-        let mut s = Session { shell, text, ear, pty: None, begun: Instant::now(), number, over: false };
+        let (command, at) = shell.in_folder(folder);
+        let pty = pty::start(&command, at.as_deref(), (size.0, size.1), typed, hear);
+        let mut s = Session { shell, text, ear, pty: None, begun: Instant::now(), number, size, over: false };
         match pty {
             Ok(p) => s.pty = Some(p),
             Err(e) => s.say(&format!("{} could not be started: {e}", shell.name())),
@@ -132,8 +136,11 @@ impl Session {
     fn measured(&self, size: Size, (w, h): (i32, i32)) {
         self.ear.size.store(size.0 & 0xFFFF | (size.1 & 0xFFFF) << 16 | (w as usize & 0xFFFF) << 32 | (h as usize & 0xFFFF) << 48, Relaxed);
     }
-    pub fn resize(&self, size: Size, cell: (i32, i32)) {
+    pub fn resize(&mut self, size: Size, cell: (i32, i32)) {
         self.measured(size, cell);
+        if std::mem::replace(&mut self.size, size) == size {
+            return;
+        }
         self.text.lock().term.resize(size);
         if let Some(p) = &self.pty { p.resize((size.0, size.1)) }
     }
@@ -154,6 +161,10 @@ impl Session {
             return None;
         }
         Some(left)
+    }
+    /// It wrote something since the window looked last.
+    pub fn has_news(&self) -> bool {
+        self.ear.told.load(Acquire)
     }
     pub fn name(&self) -> Option<String> {
         self.ear.name.lock().ok()?.clone()

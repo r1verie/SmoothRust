@@ -341,11 +341,14 @@ unsafe fn background(h: HWND, d: &Desk, at: POINT) {
     undo::menu::append(m);
     menu::sep(m);
     if let Some(x) = &extras { x.programs(m); }
+    // where that of Windows would be
+    let ours = own_console();
+    if ours { menu::item(m, 18, "\u{E756}", term_label(), false); }
     let term = CreatePopupMenu();
     menu::item(term, 17, "\u{E756}", t!("Открыть командную строку здесь", "Open cmd here", ar: "فتح cmd هنا", ja: "ここでコマンド プロンプトを開く", pt: "Abrir cmd aqui", zh: "在此处打开命令提示符", es: "Abrir cmd aquí", de: "Eingabeaufforderung hier öffnen", fr: "Ouvrir l’invite de commandes ici", tr: "cmd'yi burada aç", tw: "在此處開啟命令提示字元", uk: "Відкрити командний рядок тут", pl: "Otwórz tutaj cmd"), false);
     menu::item(term, 33, "\u{E7EF}", cmd_admin_label(), false);
     menu::item(term, 34, "\u{E7EF}", ps_admin_label(), false);
-    if wt().is_some() { menu::item(term, 18, "\u{E756}", term_label(), false); }
+    if has_term() && !ours { menu::item(term, 18, "\u{E756}", term_label(), false); }
     if code().is_some() { menu::item(term, 19, "\u{E943}", code_label(), false); }
     menu::submenu(m, "\u{E756}", t!("Терминал", "Terminal", ar: "الوحدة الطرفية", ja: "ターミナル", pt: "Terminal", zh: "在终端中打开", es: "Terminal", de: "Terminal", fr: "Terminal", tr: "Terminal", tw: "在終端機中開啟", uk: "Термінал", pl: "Terminal"), term);
     menu::sep(m);

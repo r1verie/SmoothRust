@@ -19,11 +19,13 @@ use windows_sys::Win32::{
 use winrust_common::{caption, style, t};
 
 mod colours;
+mod find;
 mod keep;
 mod keys;
 mod pty;
 mod screen;
 mod session;
+mod strip;
 
 use keep::{SIZE, SIZES, Shell, keep, kept};
 use keys::{Key, Mouse};
@@ -60,7 +62,11 @@ struct App {
     points: i32,
     picture: Option<Picture>,
     size: Size,
-    session: Session,
+    tabs: Vec<Session>,
+    active: usize,
+    /// How many there were so far: each has a number of its own.
+    count: usize,
+    strip: strip::State,
     drawn: Option<Instant>,
     blinks: u32,
     /// The mouse chooses text.
@@ -126,6 +132,7 @@ pub fn run(name: &str, args: &[String], icon: u16) {
         }
         winrust_common::icons::apply(h, icon);
         dress(h);
+        caption::invite(h, caption::Guest { paint: strip::paint, takes: strip::takes });
         let fonts = Fonts::new(height(h, kept.size));
         // as large as the text needs it, then where and how large the last one was
         let (x, y) = origin(h);
@@ -139,7 +146,7 @@ pub fn run(name: &str, args: &[String], icon: u16) {
         let size = room(h, fonts.cell);
         let session = Session::start(h, shell.unwrap_or(kept.shell), folder.as_deref(), size, fonts.cell, 0);
         APP.set(Some(App {
-            fonts, points: kept.size, picture: None, size, session, drawn: None, blinks: 0, choosing: false, pressed: None, pointer: (-1, -1),
+            fonts, points: kept.size, picture: None, size, tabs: vec![session], active: 0, count: 1, strip: Default::default(), drawn: None, blinks: 0, choosing: false, pressed: None, pointer: (-1, -1),
             clicks: (0, Instant::now(), (0, 0)), wheel: 0, thumb: None, bar: None,
         }));
         DragAcceptFiles(h, 1);
@@ -201,17 +208,19 @@ fn fit(h: HWND) {
         let size = room(h, a.fonts.cell);
         if size != a.size {
             a.size = size;
-            a.session.resize(size, a.fonts.cell);
             a.picture = None;
         }
+        // the others when they are seen again
+        a.tabs[a.active].resize(size, a.fonts.cell);
     });
+    find::place(h);
     draw(h, true);
 }
 
 /// Show what is new. `all`: also where nothing changed.
 fn draw(h: HWND, all: bool) {
     let again = with(|a| {
-        let again = a.session.looking();
+        let again = a.tabs[a.active].looking();
         let blink = if unsafe { GetFocus() } != h { Blink::Away } else if a.blinks % 2 == 1 { Blink::Off } else { Blink::On };
         let look = colours::look();
         if a.picture.as_ref().is_some_and(|p| p.bg != look.bg) {
@@ -222,10 +231,11 @@ fn draw(h: HWND, all: bool) {
             a.picture = Picture::new((a.size.0, a.size.1), a.fonts.cell, look.bg);
         }
         let Some(p) = &mut a.picture else { return again };
-        let (text, mut bar) = (a.session.text.clone(), None);
+        let (text, mut bar) = (a.tabs[a.active].text.clone(), None);
         let changed = p.renew(&a.fonts, |out| {
             let t = text.lock();
-            screen::take(&t.term, &look, blink, out);
+            let found = find::seen(&t.term);
+            screen::take(&t.term, &look, blink, &found, out);
             bar = thumb(h, &t.term, a.size);
         });
         a.drawn = Some(Instant::now());
@@ -309,7 +319,10 @@ fn paint(h: HWND) {
 }
 
 /// Something new came. At once when there was a pause, or else with what comes meanwhile.
-fn news(h: HWND) {
+fn news(h: HWND, number: usize) {
+    if with(|a| a.tabs[a.active].number != number) == Some(true) {
+        return caption::repaint(h); // it gets its dot
+    }
     match with(|a| a.drawn.is_some_and(|t| t.elapsed() < PAUSE)) {
         Some(true) => _ = unsafe { SetTimer(h, T_DRAW, USER_TIMER_MINIMUM, None) },
         Some(false) => draw(h, false),
@@ -327,31 +340,31 @@ fn awake(h: HWND) {
 }
 
 fn scroll(h: HWND, how: Scroll) {
-    with(|a| a.session.text.lock().term.scroll_display(how));
+    with(|a| a.tabs[a.active].text.lock().term.scroll_display(how));
     draw(h, false);
 }
 
 /// What is typed: the text goes back to its end, and nothing is chosen any more.
 fn type_in(h: HWND, bytes: Vec<u8>) {
     with(|a| {
-        let mut t = a.session.text.lock();
+        let mut t = a.tabs[a.active].text.lock();
         t.term.selection = None;
         t.term.scroll_display(Scroll::Bottom);
         drop(t);
-        a.session.send(bytes);
+        a.tabs[a.active].send(bytes);
     });
     awake(h);
     draw(h, false);
 }
 
 fn chosen() -> Option<String> {
-    with(|a| a.session.text.lock().term.selection_to_string())?.filter(|s| !s.is_empty())
+    with(|a| a.tabs[a.active].text.lock().term.selection_to_string())?.filter(|s| !s.is_empty())
 }
 /// Returns whether there was something to copy.
 fn copy(h: HWND) -> bool {
     let Some(s) = chosen() else { return false };
     copy_text(h, &s.replace("\r\n", "\n").replace('\n', "\r\n"));
-    with(|a| a.session.text.lock().term.selection = None);
+    with(|a| a.tabs[a.active].text.lock().term.selection = None);
     draw(h, false);
     true
 }
@@ -373,7 +386,7 @@ fn paste(h: HWND) {
     if let Some(s) = clipboard(h) { paste_text(h, &s) }
 }
 fn paste_text(h: HWND, s: &str) {
-    let Some(brackets) = with(|a| a.session.text.lock().term.mode().contains(TermMode::BRACKETED_PASTE)) else { return };
+    let Some(brackets) = with(|a| a.tabs[a.active].text.lock().term.mode().contains(TermMode::BRACKETED_PASTE)) else { return };
     if !brackets && keys::runs_at_once(s) {
         let n = s.trim_end().lines().count();
         let ask = winrust_common::tf!("Вставить строк: {}? Каждая выполнится сразу.", "Paste {} lines? Each of them runs at once.", n);
@@ -385,7 +398,7 @@ fn paste_text(h: HWND, s: &str) {
 }
 fn choose_all(h: HWND) {
     with(|a| {
-        let t = &mut a.session.text.lock().term;
+        let t = &mut a.tabs[a.active].text.lock().term;
         let (top, bottom) = (t.topmost_line(), t.bottommost_line());
         let mut s = Selection::new(SelectionType::Simple, Point::new(top, Column(0)), Side::Left);
         s.update(Point::new(bottom, t.last_column()), Side::Right);
@@ -422,7 +435,13 @@ fn shortcut(h: HWND, vk: u16) -> bool {
         (true, true, 0x43) | (true, false, VK_INSERT) => _ = copy(h),
         (true, _, 0x56) | (false, true, VK_INSERT) => paste(h),
         (true, true, 0x41) => choose_all(h),
-        (true, true, 0x4E) => another(h, with(|a| a.session.shell).unwrap_or(Shell::PowerShell), false),
+        (true, true, 0x4E) => another(h, kept().shell, false),
+        (true, true, 0x54) => open_tab(h, kept().shell), // T
+        (true, true, 0x57) => close_tab(h, with(|a| a.active).unwrap_or(0)), // W
+        (true, _, VK_TAB) => step(h, if shift { -1 } else { 1 }),
+        (true, true, 0x46) => find::open(h), // F
+        // in a full screen program it is that program's
+        (true, false, 0x46) if with(|a| a.tabs[a.active].text.lock().term.mode().contains(TermMode::ALT_SCREEN)) == Some(false) => find::open(h),
         (true, false, VK_OEM_PLUS | VK_ADD) => resize_text(h, points + 1),
         (true, false, VK_OEM_MINUS | VK_SUBTRACT) => resize_text(h, points - 1),
         (true, false, 0x30 | VK_NUMPAD0) => resize_text(h, SIZE),
@@ -457,20 +476,20 @@ fn key(h: HWND, wp: usize, lp: isize, down: bool) {
     }
     let alone = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_CAPITAL, VK_NUMLOCK, VK_SCROLL, VK_LWIN, VK_RWIN].contains(&(wp as u16));
     if !down {
-        with(|a| a.session.send(Key::new(wp, lp, false, 0).bytes()));
+        with(|a| a.tabs[a.active].send(Key::new(wp, lp, false, 0).bytes()));
         return;
     }
     let units = units(h);
     if shortcut(h, wp as u16) {
         return;
     }
-    if with(|a| a.session.over) == Some(true) {
+    if with(|a| a.tabs[a.active].over) == Some(true) {
         if wp as u16 == VK_RETURN { restart(h) }
         return;
     }
     let bytes: Vec<u8> = if units.is_empty() { Key::new(wp, lp, true, 0).bytes() } else { units.iter().flat_map(|&u| Key::new(wp, lp, true, u).bytes()).collect() };
     if alone {
-        with(|a| a.session.send(bytes));
+        with(|a| a.tabs[a.active].send(bytes));
     } else {
         type_in(h, bytes);
     }
@@ -479,10 +498,82 @@ fn key(h: HWND, wp: usize, lp: isize, down: bool) {
 fn restart(h: HWND) {
     with(|a| {
         let folder = std::env::var_os("USERPROFILE").map(PathBuf::from);
-        a.session = Session::start(h, a.session.shell, folder.as_deref(), a.size, a.fonts.cell, a.session.number + 1);
+        a.tabs[a.active] = Session::start(h, a.tabs[a.active].shell, folder.as_deref(), a.size, a.fonts.cell, a.count);
+        a.count += 1;
     });
     awake(h);
     draw(h, false);
+}
+
+// ---- the tabs ----
+
+fn open_tab(h: HWND, shell: Shell) {
+    let folder = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let Some(at) = with(|a| {
+        let s = Session::start(h, shell, folder.as_deref(), a.size, a.fonts.cell, a.count);
+        a.count += 1;
+        a.tabs.insert(a.active + 1, s);
+        a.active + 1
+    }) else { return };
+    show_tab(h, at);
+}
+/// Show this one from now on.
+fn show_tab(h: HWND, at: usize) {
+    with(|a| {
+        focus_told(a, false);
+        a.active = at.min(a.tabs.len() - 1);
+        focus_told(a, true);
+    });
+    shown_tab(h);
+}
+fn shown_tab(h: HWND) {
+    with(|a| (a.choosing, a.pressed) = (false, None));
+    awake(h);
+    fit(h);
+    named(h);
+    find::renew(h);
+}
+fn step(h: HWND, by: isize) {
+    if let Some((at, n)) = with(|a| (a.active, a.tabs.len())).filter(|(_, n)| *n > 1) {
+        show_tab(h, (at as isize + by).rem_euclid(n as isize) as usize);
+    }
+}
+/// The window goes with the last one.
+fn close_tab(h: HWND, at: usize) {
+    let gone = with(|a| {
+        if a.tabs.len() < 2 || at >= a.tabs.len() {
+            return None;
+        }
+        let gone = a.tabs.remove(at);
+        if a.active > at || a.active == a.tabs.len() { a.active -= 1 }
+        Some(gone)
+    }).flatten();
+    if gone.is_none() {
+        unsafe { DestroyWindow(h) };
+        return;
+    }
+    shown_tab(h);
+    // the console is given the time it wants to end the program, without making the window wait
+    std::thread::spawn(move || drop(gone));
+}
+fn close_others(h: HWND, at: usize) {
+    let gone = with(|a| {
+        let one = a.tabs.remove(at);
+        a.active = 0;
+        std::mem::replace(&mut a.tabs, vec![one])
+    });
+    shown_tab(h);
+    std::thread::spawn(move || drop(gone));
+}
+fn focus_told(a: &App, here: bool) {
+    let s = &a.tabs[a.active];
+    if s.text.lock().term.mode().contains(TermMode::FOCUS_IN_OUT) {
+        s.send(if here { b"\x1b[I" } else { b"\x1b[O" }.to_vec());
+    }
+}
+/// The name of the window is that of the tab.
+fn named(h: HWND) {
+    if let Some(s) = with(|a| title(a.tabs[a.active].name(), a.tabs[a.active].shell)) { set_text(h, &s) }
 }
 
 // ---- the mouse ----
@@ -501,7 +592,7 @@ fn place_at(h: HWND, a: &App, (x, y): (i32, i32)) -> (usize, usize, Side, i32) {
 fn report(h: HWND, at: (i32, i32), what: Mouse) -> bool {
     let held = keys::held();
     with(|a| {
-        let mode = *a.session.text.lock().term.mode();
+        let mode = *a.tabs[a.active].text.lock().term.mode();
         let wants = match what {
             Mouse::Move(3) => TermMode::MOUSE_MOTION,
             Mouse::Move(_) => TermMode::MOUSE_MOTION | TermMode::MOUSE_DRAG,
@@ -511,7 +602,7 @@ fn report(h: HWND, at: (i32, i32), what: Mouse) -> bool {
             return false;
         }
         let (column, line, ..) = place_at(h, a, at);
-        a.session.send(keys::mouse(what, (column, line), held, mode.contains(TermMode::SGR_MOUSE)));
+        a.tabs[a.active].send(keys::mouse(what, (column, line), held, mode.contains(TermMode::SGR_MOUSE)));
         true
     }) == Some(true)
 }
@@ -525,7 +616,7 @@ fn begin_choice(h: HWND, at: (i32, i32)) {
         let again = when.elapsed().as_millis() < quick && (at.0 - was.0).abs() <= near && (at.1 - was.1).abs() <= near;
         a.clicks = (if again { n % 3 + 1 } else { 1 }, Instant::now(), at);
         let (column, line, side, _) = place_at(h, a, at);
-        let t = &mut a.session.text.lock().term;
+        let t = &mut a.tabs[a.active].text.lock().term;
         let p = Point::new(Line(line as i32 - t.grid().display_offset() as i32), Column(column));
         let kind = match a.clicks.0 { 2 => SelectionType::Semantic, 3 => SelectionType::Lines, _ if alt => SelectionType::Block, _ => SelectionType::Simple };
         match &mut t.selection {
@@ -540,7 +631,7 @@ fn begin_choice(h: HWND, at: (i32, i32)) {
 fn go_on_choosing(h: HWND, at: (i32, i32)) {
     let away = with(|a| {
         let (column, line, side, away) = place_at(h, a, at);
-        let t = &mut a.session.text.lock().term;
+        let t = &mut a.tabs[a.active].text.lock().term;
         if away != 0 { t.scroll_display(Scroll::Delta(away)) }
         let p = Point::new(Line(line as i32 - t.grid().display_offset() as i32), Column(column));
         if let Some(s) = &mut t.selection { s.update(p, side) }
@@ -556,7 +647,7 @@ fn pull_bar(h: HWND, y: i32) {
         let Some(b) = a.bar else { return };
         let s = strip(h);
         let way = (s.bottom - s.top - sc(h, 4) - (b.bottom - b.top)).max(1);
-        let t = &mut a.session.text.lock().term;
+        let t = &mut a.tabs[a.active].text.lock().term;
         let past = t.history_size() as i64;
         let from_top = (y - s.top - sc(h, 2)).clamp(0, way) as i64 * past / way as i64;
         t.scroll_display(Scroll::Delta((past - from_top - t.grid().display_offset() as i64) as i32));
@@ -567,6 +658,9 @@ fn pull_bar(h: HWND, y: i32) {
 fn mouse_moved(h: HWND, at: (i32, i32), buttons: usize) {
     if with(|a| std::mem::replace(&mut a.pointer, at)) == Some(at) {
         return; // Windows says so too when something else moved
+    }
+    if strip::moved(h, at) {
+        return;
     }
     if let Some(Some(grip)) = with(|a| a.thumb) {
         return pull_bar(h, at.1 - grip);
@@ -603,14 +697,14 @@ fn wheel(h: HWND, by: i32, lp: LPARAM) {
     let (x, y) = crate::draw::point(lp);
     let mut p = POINT { x, y };
     unsafe { ScreenToClient(h, &mut p) };
-    let Some(mode) = with(|a| *a.session.text.lock().term.mode()) else { return };
+    let Some(mode) = with(|a| *a.tabs[a.active].text.lock().term.mode()) else { return };
     if mode.intersects(TermMode::MOUSE_MODE) {
         // one step for each notch, as it is with the mouse itself
         let notches = (n.abs() / lines.max(1)).max(1);
         for _ in 0..notches { report(h, (p.x, p.y), Mouse::Wheel { up: n > 0 }); }
     } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
         // there is nothing to scroll to: the program moves its text itself
-        with(|a| a.session.send(keys::press(if n > 0 { VK_UP } else { VK_DOWN }, n.unsigned_abs() as usize)));
+        with(|a| a.tabs[a.active].send(keys::press(if n > 0 { VK_UP } else { VK_DOWN }, n.unsigned_abs() as usize)));
     } else {
         scroll(h, Scroll::Delta(n));
     }
@@ -626,8 +720,11 @@ fn menu(h: HWND, at: POINT) {
         item(2, "\u{E77F}", t!("Вставить\tCtrl+V", "Paste\tCtrl+V"), unsafe { IsClipboardFormatAvailable(13) } == 0),
         item(3, "\u{E8B3}", t!("Выделить всё\tCtrl+Shift+A", "Select all\tCtrl+Shift+A"), false),
         Row::Sep,
-        item(4, "\u{E756}", t!("Новое окно PowerShell", "New PowerShell window"), false),
-        item(5, "\u{E756}", t!("Новое окно командной строки", "New Command Prompt window"), false),
+        item(12, "\u{E721}", t!("Найти…\tCtrl+Shift+F", "Find…\tCtrl+Shift+F"), false),
+        Row::Sep,
+        item(4, "\u{E756}", t!("Новая вкладка PowerShell", "New PowerShell tab"), false),
+        item(5, "\u{E756}", t!("Новая вкладка командной строки", "New Command Prompt tab"), false),
+        item(13, "\u{E78B}", t!("Новое окно\tCtrl+Shift+N", "New window\tCtrl+Shift+N"), false),
         item(6, "\u{E7EF}", t!("Новое окно администратора", "New administrator window"), false),
         Row::Sep,
         Row::Sub("\u{E8E9}", t!("Размер текста", "Text size"), vec![item(7, "", t!("Крупнее\tCtrl++", "Larger\tCtrl++"), false), item(8, "", t!("Мельче\tCtrl+-", "Smaller\tCtrl+-"), false), item(9, "", t!("Обычный\tCtrl+0", "Normal\tCtrl+0"), false)]),
@@ -638,12 +735,14 @@ fn menu(h: HWND, at: POINT) {
         1 => _ = copy(h),
         2 => paste(h),
         3 => choose_all(h),
-        4 => another(h, Shell::PowerShell, false),
-        5 => another(h, Shell::Cmd, false),
-        6 => another(h, with(|a| a.session.shell).unwrap_or(kept.shell), true),
+        4 => open_tab(h, Shell::PowerShell),
+        5 => open_tab(h, Shell::Cmd),
+        6 => another(h, with(|a| a.tabs[a.active].shell).unwrap_or(kept.shell), true),
         7 => resize_text(h, points + 1),
         8 => resize_text(h, points - 1),
         9 => resize_text(h, SIZE),
+        12 => find::open(h),
+        13 => another(h, kept.shell, false),
         10 => keep(|k| k.shell = Shell::PowerShell),
         11 => keep(|k| k.shell = Shell::Cmd),
         _ => {}
@@ -685,6 +784,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         style::reload();
         winrust_common::icons::apply(h, ICON_ID.get());
         dress(h);
+        find::dress();
         draw(h, true);
         return 0;
     }
@@ -693,12 +793,12 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     }
     unsafe {
         match msg {
-            WM_NEWS => news(h),
+            WM_NEWS => news(h, wp),
             WM_TIMER => match wp {
                 T_DRAW => { KillTimer(h, T_DRAW); draw(h, false) }
                 T_BLINK => {
                     let on = with(|a| {
-                        let blinks = a.session.text.lock().term.cursor_style().blinking;
+                        let blinks = a.tabs[a.active].text.lock().term.cursor_style().blinking;
                         a.blinks = if blinks { a.blinks + 1 } else { 0 };
                         blinks && a.blinks < BLINKS
                     });
@@ -729,7 +829,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             WM_IME_STARTCOMPOSITION => {
                 // what is being put together is shown where it will be
                 if let Some(p) = with(|a| {
-                    let t = &a.session.text.lock().term;
+                    let t = &a.tabs[a.active].text.lock().term;
                     let (p, (x, y), (cw, ch)) = (t.grid().cursor.point, origin(h), a.fonts.cell);
                     POINT { x: x + p.column.0 as i32 * cw, y: y + p.line.0 * ch }
                 }) {
@@ -741,12 +841,17 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             WM_SETFOCUS | WM_KILLFOCUS => {
                 let here = msg == WM_SETFOCUS;
-                with(|a| if a.session.text.lock().term.mode().contains(TermMode::FOCUS_IN_OUT) { a.session.send(if here { b"\x1b[I" } else { b"\x1b[O" }.to_vec()) });
+                with(|a| focus_told(a, here));
                 if here { awake(h) } else { KillTimer(h, T_BLINK); }
                 draw(h, false);
             }
             WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN => {
                 let at = at();
+                SetFocus(h);
+                if at.1 < caption::height(h) {
+                    strip::down(h, at, msg);
+                    return 0;
+                }
                 with(|a| a.pointer = at);
                 if msg == WM_LBUTTONDOWN && crate::draw::inside(&strip(h), at) {
                     HELD.set(true);
@@ -765,6 +870,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP => {
                 let at = at();
+                if strip::up(h, at, msg) {
+                    return 0;
+                }
                 let button = match msg { WM_LBUTTONUP => 0, WM_MBUTTONUP => 1, _ => 2 };
                 let told = with(|a| a.pressed.take_if(|b| *b == button)).flatten().is_some();
                 let held = with(|a| (std::mem::take(&mut a.choosing), a.thumb.take().is_some())).unwrap_or_default();
@@ -772,7 +880,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 if told || held.0 || held.1 { ReleaseCapture(); }
                 KillTimer(h, T_PULL);
                 if held.0 {
-                    with(|a| { let t = &mut a.session.text.lock().term; t.selection.take_if(|s| s.is_empty()); });
+                    with(|a| { let t = &mut a.tabs[a.active].text.lock().term; t.selection.take_if(|s| s.is_empty()); });
                 }
                 if held.1 { draw(h, true) }
                 if button == 2 && !told {
@@ -792,15 +900,16 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             WM_MOUSEMOVE => mouse_moved(h, at(), wp & 0x13),
             WM_MOUSELEAVE => {
+                strip::left(h);
                 if with(|a| a.thumb.is_none()) == Some(true) && HELD.replace(false) { draw(h, false) }
             }
-            WM_CAPTURECHANGED => _ = with(|a| (a.choosing, a.thumb, a.pressed) = (false, None, None)),
+            WM_CAPTURECHANGED => _ = with(|a| (a.strip.pressed, a.choosing, a.thumb, a.pressed) = (None, false, None, None)),
             WM_MOUSEWHEEL => wheel(h, (wp >> 16) as i16 as i32, lp),
             WM_SETCURSOR if lp & 0xFFFF == HTCLIENT as isize => {
                 let mut p = POINT { x: 0, y: 0 };
                 GetCursorPos(&mut p);
                 ScreenToClient(h, &mut p);
-                let programs = with(|a| a.session.text.lock().term.mode().intersects(TermMode::MOUSE_MODE)) == Some(true);
+                let programs = with(|a| a.tabs[a.active].text.lock().term.mode().intersects(TermMode::MOUSE_MODE)) == Some(true);
                 let arrow = programs || crate::draw::inside(&strip(h), (p.x, p.y)) || p.y < caption::height(h);
                 SetCursor(LoadCursorW(null_mut(), if arrow { IDC_ARROW } else { IDC_IBEAM }));
                 return 1;
@@ -808,10 +917,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             WM_MEASUREITEM | WM_DRAWITEM if rust_explorer::shared_menu::message(h, msg, lp) => return 1,
             WM_DROPFILES => dropped(h, wp as HDROP),
             WM_NAMED => {
-                if let Some(s) = with(|a| title(a.session.name(), a.session.shell)) { set_text(h, &s) }
+                if with(|a| a.tabs[a.active].number == wp) == Some(true) { named(h) } else { caption::repaint(h) }
             }
             WM_COPIED => {
-                if let Some(Some(s)) = with(|a| a.session.copied()) { copy_text(h, &s) }
+                if let Some(Some(s)) = with(|a| a.tabs.iter().find(|s| s.number == wp)?.copied()) { copy_text(h, &s) }
             }
             WM_RANG => {
                 if GetForegroundWindow() != h {
@@ -819,7 +928,14 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 }
             }
             WM_ENDED => {
-                if with(|a| a.session.number as isize == lp && !a.session.end(wp as u32)) == Some(true) { DestroyWindow(h); }
+                let at = with(|a| a.tabs.iter().position(|s| s.number == wp).filter(|&i| !a.tabs[i].end(lp as u32))).flatten();
+                if let Some(at) = at { close_tab(h, at) }
+            }
+            WM_CLOSE => {
+                let n = with(|a| a.tabs.len()).unwrap_or(1);
+                if n < 2 || confirm(h, &winrust_common::tf!("Закрыть вкладки: {}? То, что в них выполняется, завершится.", "Close all {} tabs? What runs in them ends.", n)) {
+                    DestroyWindow(h);
+                }
             }
             WM_DESTROY => {
                 winrust_common::window_memory::save(h, MEMORY);

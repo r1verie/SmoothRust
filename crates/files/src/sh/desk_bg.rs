@@ -1,6 +1,6 @@
 //! What Windows and other programs add to a right click on the desktop (the graphics card, Git, a terminal, "Personalize"),
 //! for our own menu there. What ours has itself is left out.
-use super::{clip::selection_ui, menu_util::{CMIC_MASK_ASYNCOK, MenuMessages, MenuMessagesGuard, command_verb, invoke_shell_verb}};
+use super::{clip::selection_ui, menu_util::{WINDOWS_TERMINAL, CMIC_MASK_ASYNCOK, MenuMessages, MenuMessagesGuard, command_verb, invoke_shell_verb}};
 use windows::{core::*, Win32::{Foundation::*, UI::{Shell::*, WindowsAndMessaging::*}}};
 
 const FIRST: u32 = 0x2000; // clear of the numbers in our menu
@@ -69,6 +69,7 @@ impl DeskExtras {
     /// Is it in our own menu already?
     unsafe fn known(&self, mi: &MENUITEMINFOW) -> bool {
         if (FIRST..=LAST).contains(&mi.wID) && self.verb(mi.wID) == "new" { return true; }
+        if crate::menus::own_console() && (FIRST..=LAST).contains(&mi.wID) && self.verb(mi.wID).eq_ignore_ascii_case(WINDOWS_TERMINAL) { return true; }
         if mi.hSubMenu.is_invalid() { return (FIRST..=LAST).contains(&mi.wID) && matches!(self.verb(mi.wID).as_str(), "paste" | "pastelink" | "undo" | "redo" | "refresh" | "properties" | "arrange" | "view"); }
         // "New" has no name of its own that every language shares: its first entry has
         let n = unsafe { GetMenuItemCount(Some(mi.hSubMenu)) }.max(0);

@@ -1,8 +1,28 @@
 //! Console, terminal, VS Code, shortcut target, and shared menu label helpers.
 use crate::*;
 
+/// The terminal of the program around us.
+#[derive(Clone, Copy)]
+pub struct Consoles {
+    /// Is it wanted?
+    pub wanted: fn() -> bool,
+    /// Opens it in a folder, with `cmd`, with `powershell` or with what it starts with by itself, also as administrator.
+    pub open: fn(dir: &Path, shell: Option<&str>, admin: bool) -> bool,
+}
+static OURS: std::sync::OnceLock<Consoles> = std::sync::OnceLock::new();
+pub fn consoles_with(ours: Consoles) {
+    let _ = OURS.set(ours);
+}
+pub(crate) fn own_console() -> bool { OURS.get().is_some_and(|o| (o.wanted)()) }
+fn ours_opened(dir: &Path, shell: Option<&str>, admin: bool) -> bool {
+    OURS.get().is_some_and(|o| (o.wanted)() && (o.open)(dir, shell, admin))
+}
+/// Is there anything for "Open in Terminal"?
+pub(crate) fn has_term() -> bool { own_console() || wt().is_some() }
+
 /// Opens a command prompt in `dir`.
 pub(crate) fn open_cmd(dir: &Path) {
+    if ours_opened(dir, Some("cmd"), false) { return; }
     let comspec = env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into());
     let d = dir.to_string_lossy();
     // cmd refuses a network folder as its current folder and opens in C:\Windows: `pushd` gives the folder a drive letter
@@ -55,6 +75,7 @@ pub(crate) fn system32() -> Option<PathBuf> {
 
 /// Windows PowerShell in `dir`.
 pub(crate) fn open_ps(h: HWND, dir: &Path) {
+    if ours_opened(dir, Some("powershell"), false) { return; }
     let Some(sys) = system32() else { return };
     if let Err(e) = spawn_console(&sys.join(POWERSHELL), "", dir, SW_SHOWNORMAL) { warn(h, &e.to_string()); }
 }
@@ -62,6 +83,10 @@ pub(crate) fn open_ps(h: HWND, dir: &Path) {
 /// cmd or Windows PowerShell as administrator in `dir` (UAC asks), by full path from System32. An elevated System32
 /// program starts in System32 whatever folder is asked for, so the folder goes in its arguments.
 pub(crate) fn open_admin(h: HWND, dir: &Path, ps: bool) {
+    if own_console() {
+        ours_opened(dir, Some(if ps { "powershell" } else { "cmd" }), true);
+        return; // also after a "No": it is not to be asked twice
+    }
     let Some(sys) = system32() else { return };
     let d = dir.to_string_lossy();
     let (exe, args) = if ps { (sys.join(POWERSHELL), format!("-NoExit -Command \"{}\"", ps_cd(&d))) } else { (sys.join("cmd.exe"), cmd_args(&d)) };
@@ -79,7 +104,7 @@ pub(crate) fn ps_label() -> &'static str { t!("Открыть PowerShell зде�
 
 pub(crate) fn ps_admin_label() -> &'static str { t!("Открыть PowerShell от имени администратора", "Open PowerShell as administrator", ar: "فتح PowerShell كمسؤول", ja: "管理者として PowerShell を開く", pt: "Abrir PowerShell como administrador", zh: "以管理员身份打开 PowerShell", es: "Abrir PowerShell como administrador", de: "PowerShell als Administrator öffnen", fr: "Ouvrir PowerShell en tant qu’administrateur", tr: "PowerShell'i yönetici olarak aç", tw: "以系統管理員身分開啟 PowerShell", uk: "Відкрити PowerShell від імені адміністратора", pl: "Otwórz PowerShell jako administrator") }
 
-pub(crate) fn wt() -> Option<PathBuf> {
+fn wt() -> Option<PathBuf> {
     Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps\wt.exe")).filter(|p| p.symlink_metadata().is_ok()) // an app alias: is_file() is false for it
 }
 
@@ -108,6 +133,7 @@ fn code_command(exe: &Path, paths: &[PathBuf]) -> std::process::Command {
 }
 
 pub(crate) fn open_term(h: HWND, dir: &Path) {
+    if ours_opened(dir, None, false) { return; }
     if let Some(exe) = wt() {
         if let Err(e) = term_command(&exe, dir).spawn() { warn(h, &e.to_string()); }
     }

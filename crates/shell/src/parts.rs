@@ -138,6 +138,7 @@ pub fn be(part: &'static str) {
     match part {
         FILES => {
             rust_explorer::open_files_with(|p| opens(p, &cfg()).is_some_and(|part| start(&format!("{part} {}", launch::quoted_arg(&p.to_string_lossy())))));
+            rust_explorer::consoles_with(rust_explorer::Consoles { wanted: || cfg().general.own_terminal, open: terminal });
             rust_explorer::run()
         }
         TASKS => rtaskmgr_win32::run(),
@@ -156,6 +157,13 @@ pub fn be(part: &'static str) {
             wiztree::run(own(DISK_NAME), &args, wiztree::How { reveal: show, copy: |h, t| _ = clipboard::write(h, &clipboard::Clip::Text(t.into())) });
         }
     }
+}
+
+/// The terminal in a folder, with this shell or with the one it starts with.
+fn terminal(dir: &std::path::Path, shell: Option<&str>, admin: bool) -> bool {
+    let args = [Some(TERMINAL.to_string()), shell.map(Into::into), Some(launch::quoted_arg(&dir.to_string_lossy()))];
+    let args = args.into_iter().flatten().collect::<Vec<_>>().join(" ");
+    std::env::current_exe().is_ok_and(|exe| util::run(&exe.to_string_lossy(), &args, admin))
 }
 
 /// The part that a file from the file manager opens in.

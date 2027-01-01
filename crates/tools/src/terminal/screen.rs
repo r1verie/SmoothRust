@@ -7,10 +7,12 @@ use alacritty_terminal::{
     Term,
     event::EventListener,
     grid::Dimensions,
+    index::Point,
     term::cell::Flags,
     vte::ansi::CursorShape,
 };
 use std::cell::RefCell;
+use std::ops::RangeInclusive;
 use std::ptr::null_mut;
 use windows_sys::Win32::Graphics::Gdi::*;
 use winrust_common::style::mix;
@@ -47,8 +49,8 @@ pub enum Blink {
     Away,
 }
 
-/// What `t` shows, line after line.
-pub fn take<T: EventListener>(t: &Term<T>, look: &Look, blink: Blink, out: &mut Vec<Place>) {
+/// What `t` shows, line after line. `found`: what was looked for.
+pub fn take<T: EventListener>(t: &Term<T>, look: &Look, blink: Blink, found: &[RangeInclusive<Point>], out: &mut Vec<Place>) {
     let all = t.renderable_content();
     let first = -(all.display_offset as i32);
     let cursor = all.cursor;
@@ -61,6 +63,7 @@ pub fn take<T: EventListener>(t: &Term<T>, look: &Look, blink: Blink, out: &mut 
         if flags.contains(Flags::DIM) { text = mix(bg, text, 0.62) }
         if flags.contains(Flags::INVERSE) { std::mem::swap(&mut text, &mut bg) }
         if flags.contains(Flags::HIDDEN) { text = bg }
+        if found.iter().any(|f| f.contains(&it.point)) { (text, bg) = (look.text, look.found) }
         if all.selection.is_some_and(|s| s.contains(it.point)) { bg = look.chosen }
         let mut how = 0;
         for (f, h) in [(Flags::BOLD, BOLD), (Flags::ITALIC, ITALIC), (Flags::ALL_UNDERLINES, UNDER), (Flags::STRIKEOUT, STRIKE), (Flags::WIDE_CHAR, WIDE), (Flags::WIDE_CHAR_SPACER, REST)] {
@@ -315,7 +318,7 @@ impl Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alacritty_terminal::{event::VoidListener, selection::{Selection, SelectionType}, index::{Column, Line, Point, Side}, term::Config, vte::ansi::Processor};
+    use alacritty_terminal::{event::VoidListener, selection::{Selection, SelectionType}, index::{Column, Line, Side}, term::Config, vte::ansi::Processor};
     use super::super::{Size, colours::look};
 
     fn shown(text: &str, size: Size, blink: Blink, f: impl FnOnce(&mut Term<VoidListener>)) -> Vec<Place> {
@@ -323,7 +326,7 @@ mod tests {
         Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new().advance(&mut t, text.as_bytes());
         f(&mut t);
         let mut v = vec![];
-        take(&t, &look(), blink, &mut v);
+        take(&t, &look(), blink, &[], &mut v);
         v
     }
 

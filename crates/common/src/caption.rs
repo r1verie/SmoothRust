@@ -23,6 +23,35 @@ struct Look {
     hot: u32,
     pressed: u32,
 }
+/// What a window puts in its title bar instead of its name, such as tabs.
+#[derive(Clone, Copy)]
+pub struct Guest {
+    /// Draws it in this room, with this colour for what is written.
+    pub paint: fn(HWND, HDC, RECT, u32),
+    /// Is there something at this point that the mouse can use? It gets the messages for it then, as elsewhere in the window.
+    pub takes: fn(HWND, i32, i32) -> bool,
+}
+thread_local! { static GUESTS: RefCell<HashMap<isize, Guest>> = RefCell::new(HashMap::new()); }
+fn guest(h: HWND) -> Option<Guest> {
+    GUESTS.with_borrow(|g| g.get(&(h as isize)).copied())
+}
+pub fn invite(h: HWND, guest: Guest) {
+    GUESTS.with_borrow_mut(|g| g.insert(h as isize, guest));
+}
+/// The guest has changed.
+pub fn repaint(h: HWND) {
+    unsafe { paint(h) };
+}
+/// The room for a guest: from the icon to the buttons.
+pub fn room(h: HWND) -> RECT {
+    unsafe {
+        let mut cr: RECT = std::mem::zeroed();
+        GetClientRect(h, &mut cr);
+        let bottom = height(h);
+        RECT { left: px(h, 31), top: bottom - px(h, BUTTON.1), right: buttons(h, cr.right)[0].1.left - px(h, 8), bottom }
+    }
+}
+
 thread_local! { static LOOKS: RefCell<HashMap<isize, Look>> = RefCell::new(HashMap::new()); }
 
 fn look(h: HWND) -> Look {
@@ -177,7 +206,7 @@ unsafe fn paint(h: HWND) {
                 x += size + px(h, 6);
             }
             let mut text = [0u16; 512];
-            let n = GetWindowTextW(h, text.as_mut_ptr(), 512);
+            let n = if guest(h).is_some() { 0 } else { GetWindowTextW(h, text.as_mut_ptr(), 512) };
             let f = font("Segoe UI", px(h, 12), CLEARTYPE_QUALITY as u32);
             let before = SelectObject(mem, f as HGDIOBJ);
             SetTextColor(mem, ink);
@@ -185,6 +214,9 @@ unsafe fn paint(h: HWND) {
             DrawTextW(mem, text.as_ptr(), n, &mut r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
             SelectObject(mem, before);
             DeleteObject(f as HGDIOBJ);
+            if let Some(g) = guest(h) {
+                (g.paint)(h, mem, room(h), ink);
+            }
             BitBlt(dc, 0, 0, w, tall, mem, 0, 0, SRCCOPY);
             SelectObject(mem, old);
             DeleteObject(bmp as HGDIOBJ);
@@ -204,12 +236,14 @@ unsafe fn hit(h: HWND, l: LPARAM, given: LRESULT) -> LRESULT {
             return given; // what is below, and the edges
         }
         let on = buttons(h, cr.right).into_iter().find(|(_, r)| p.x >= r.left && p.x < r.right).map(|b| b.0);
+        let takes = guest(h).is_some_and(|g| (g.takes)(h, p.x, p.y));
         // over the buttons only a narrow part of the top sizes the window
-        if IsZoomed(h) == 0 && p.y < if on.is_some() { px(h, 3) } else { edge(h) } {
+        if IsZoomed(h) == 0 && p.y < if on.is_some() || takes { px(h, 3) } else { edge(h) } {
             return HTTOP as LRESULT;
         }
         match on {
             Some(b) => b as LRESULT,
+            None if takes => HTCLIENT as LRESULT,
             None if p.x < px(h, 28) => HTSYSMENU as LRESULT,
             None => HTCAPTION as LRESULT,
         }
@@ -223,6 +257,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
     unsafe {
         if m == WM_NCDESTROY {
             LOOKS.with_borrow_mut(|l| l.remove(&(h as isize)));
+            GUESTS.with_borrow_mut(|g| g.remove(&(h as isize)));
             RemoveWindowSubclass(h, Some(proc), ID);
             return DefSubclassProc(h, m, w, l);
         }

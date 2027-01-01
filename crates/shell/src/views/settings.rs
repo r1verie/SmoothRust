@@ -428,6 +428,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(own("Open pictures here"), own("Pictures in the file manager open in the built-in viewer"), cfg.general.own_pictures, |c| c.general.own_pictures ^= true);
             l.toggle(own("Open texts here"), own("Plain texts in the file manager open in the built-in editor"), cfg.general.own_texts, |c| c.general.own_texts ^= true);
+            l.toggle(own("Open terminals here"), own("Command Prompt and PowerShell in the right-click menus open in Smooth Terminal"), cfg.general.own_terminal, |c| c.general.own_terminal ^= true);
             l.toggle(own("Play films and music here"), own("Those in the file manager open in the built-in player"), cfg.general.own_media, |c| c.general.own_media ^= true);
             l.toggle(tr("Step aside for games"), tr("Hide the bar in full-screen games"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
             l.pick(own("Quieter minimized apps"), own("They get less processor time"), picks!(cfg.unplugged.quiet, unplugged.quiet; own("Off") => QuietApps::Off, tr("On battery") => QuietApps::Battery, own("Always") => QuietApps::Always));

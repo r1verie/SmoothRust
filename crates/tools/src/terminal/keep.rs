@@ -1,5 +1,5 @@
 //! What is kept from one window to the next: the size of the text, and what a new window starts with.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Shell {
@@ -20,6 +20,16 @@ impl Shell {
     }
     pub fn name(self) -> &'static str {
         match self { Shell::PowerShell => "PowerShell", Shell::Cmd => "Command Prompt" }
+    }
+    /// What to start so that it is in `folder` then, and where to start it.
+    /// cmd refuses a folder of the network; `pushd` gives it a letter of its own. What is between two `%` is not for cmd
+    /// to fill in, so they stand outside of the quotes.
+    pub fn in_folder(self, folder: Option<&Path>) -> (String, Option<PathBuf>) {
+        let far = folder.map(|f| f.to_string_lossy()).filter(|f| self == Shell::Cmd && f.starts_with(r"\\") && !f.starts_with(r"\\?\"));
+        match far {
+            Some(f) => (format!("{} /V:OFF /k pushd \"{}\"", self.command(), f.replace('%', "\"^%\"")), Some(winrust_common::launch::system32_dir().into())),
+            None => (self.command(), folder.map(Into::into)),
+        }
     }
     /// Those of Windows, whatever else has the same name.
     pub fn command(self) -> String {
@@ -63,6 +73,15 @@ pub fn keep(change: impl FnOnce(&mut Kept)) {
         let _ = std::fs::create_dir_all(dir);
     }
     let _ = crate::notepad::write_atomic(&p, format!("{} {}", k.size, k.shell.word()).as_bytes());
+}
+
+#[test]
+fn only_cmd_needs_help_in_the_network() {
+    let (far, near) = (Path::new(r"\\pc\a%b%"), Path::new(r"C:\a"));
+    assert_eq!(Shell::Cmd.in_folder(Some(near)), (Shell::Cmd.command(), Some(near.into())));
+    assert_eq!(Shell::PowerShell.in_folder(Some(far)), (Shell::PowerShell.command(), Some(far.into())));
+    let (line, at) = Shell::Cmd.in_folder(Some(far));
+    assert!(line.ends_with(r#"/k pushd "\\pc\a"^%"b"^%"""#) && at.is_some_and(|p| p.is_dir()), "{line}");
 }
 
 #[test]

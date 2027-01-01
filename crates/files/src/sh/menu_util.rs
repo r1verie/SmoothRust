@@ -86,8 +86,17 @@ pub(super) fn is_plain_command(ftype: u32, has_submenu: bool, id: u32) -> bool {
     (1..=0x7FFF).contains(&id) && !has_submenu && (ftype & (MFT_SEPARATOR.0 | MFT_OWNERDRAW.0)) == 0
 }
 
-/// Replace the Shell's Home pin verbs without probing submenus, separators, or third-party owner-draw entries.
-pub(super) fn hide_shell_pins(cm: &IContextMenu, menu: HMENU) {
+/// "Open in Terminal" of Windows Terminal.
+pub(super) const WINDOWS_TERMINAL: &str = "{9f156763-7844-4dc4-b2b1-901f640f5155}";
+
+/// What is ours already in `extra` is not there a second time: the pins of Home, and the terminal.
+pub(super) fn hide_known(cm: &IContextMenu, menu: HMENU, extra: &[(u32, impl AsRef<str>)]) {
+    let has = |what: u32| extra.iter().any(|e| e.0 == what);
+    if has(crate::MENU_PIN) { hide(cm, menu, &["pintohome", "unpinfromhome"]); }
+    if has(crate::MENU_TERM) && crate::menus::own_console() { hide(cm, menu, &[WINDOWS_TERMINAL]); }
+}
+/// Takes these verbs out without probing submenus, separators, or third-party owner-draw entries.
+fn hide(cm: &IContextMenu, menu: HMENU, verbs: &[&str]) {
     unsafe {
         for pos in (0..GetMenuItemCount(Some(menu)).max(0)).rev() {
             let mut mi = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_FTYPE | MIIM_ID | MIIM_SUBMENU, ..Default::default() };
@@ -97,7 +106,7 @@ pub(super) fn hide_shell_pins(cm: &IContextMenu, menu: HMENU) {
             if cm.GetCommandString((mi.wID - 1) as usize, GCS_VERBW, None, PSTR(verb.as_mut_ptr().cast()), verb.len() as u32).is_err() { continue; }
             let end = verb.iter().position(|&c| c == 0).unwrap_or(verb.len());
             let verb = String::from_utf16_lossy(&verb[..end]);
-            if verb.eq_ignore_ascii_case("pintohome") || verb.eq_ignore_ascii_case("unpinfromhome") {
+            if verbs.iter().any(|v| verb.eq_ignore_ascii_case(v)) {
                 let _ = DeleteMenu(menu, pos as u32, MF_BYPOSITION);
             }
         }

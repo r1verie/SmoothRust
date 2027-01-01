@@ -130,7 +130,9 @@ could erase something, like formatting, is left to the Disk Management of Window
 
 **Smooth Terminal** is a window for PowerShell and Command Prompt. Both are those of Windows, and everything in them works as you know it. <kbd>Ctrl</kbd>+<kbd>C</kbd>
 copies what you selected and stops a command when nothing is, <kbd>Ctrl</kbd>+<kbd>V</kbd> pastes and asks first when several lines would run at once,
-<kbd>Ctrl</kbd> with the wheel changes the size of the text. Right-click for the rest, such as which of the two a new window starts with.
+<kbd>Ctrl</kbd> with the wheel changes the size of the text. The **+** in the title bar opens another tab, and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> finds words in
+everything that went by. *Open in Terminal* and its kind in the right-click menus lead here (Settings has a switch).
+Right-click for the rest, such as which of the two a new window starts with.
 
 **PC Settings** has the everyday settings of Windows in one quick window: display, sound (also for each app), power and storage, network and Wi-Fi, Bluetooth, installed
 apps, default apps, Windows Update, security, light and dark, desktop icons, wallpapers and the lock screen, what programs add to the right-click menu, and what is in this

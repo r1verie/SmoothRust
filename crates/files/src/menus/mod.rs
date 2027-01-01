@@ -3,7 +3,7 @@
 
 use super::*;
 
-mod launch;
+pub(crate) mod launch;
 mod nav;
 pub(super) use launch::*;
 pub(super) use nav::*;
@@ -170,7 +170,7 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     let own = paths.first().map_or(dir, |p| item_folder(dir, p, searching));
     let here = match paths { [p] if p.is_dir() => p.as_path(), _ => own };
     if console_dir(here) {
-        if wt().is_some() { extra.insert(1, (MENU_TERM, term_label())); }
+        if has_term() { extra.insert(1, (MENU_TERM, term_label())); }
         extra.splice(1..1, [(MENU_CMD_ADMIN, cmd_admin_label()), (MENU_PS_ADMIN, ps_admin_label())]);
     } else {
         extra.retain(|(id, _)| *id != MENU_CMD);

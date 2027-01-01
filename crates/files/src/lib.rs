@@ -37,6 +37,7 @@ mod classic; // the desktop hands Explorer's own folder windows (explorer.exe /s
 pub use menu::shared as shared_menu;
 pub use desktop::lock_screen;
 pub use actions::open_files_with;
+pub use menus::launch::{Consoles, consoles_with};
 pub use task_dialog::question;
 mod menu; // the folder's own menu, painted in our colours
 mod look; // the space bar: a card with the file's picture, or its music or video playing
