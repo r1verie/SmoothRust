@@ -750,6 +750,24 @@
         }
     }
 
+    /// A row that the bottom edge cuts off is cut off, name and all: its names do not move up over the row above.
+    #[test]
+    fn a_shorter_fence_shows_the_same_picture_cut_off() {
+        unsafe {
+            with_gdiplus(|| for marked in [None, Some(7)] {
+                let mut f = full_fence(false);
+                if let Some(k) = marked { f.sel.borrow_mut().select_only(k); }
+                let (_, y, _, ch) = icon_slot(6, 300, f.sheets[0].scale); // three in a row: the third row
+                let tall = compose(&mut f, 0, 300, y + ch * 3).unwrap().px;
+                for h in [y + 10, y + ch / 2, y + ch - 20, y + ch - 5] {
+                    let short = compose(&mut f, 0, 300, h).unwrap().px;
+                    let same = (300 * (h - sc(8))) as usize; // below it are the round corners
+                    assert!(short[..same] == tall[..same], "{marked:?}, {h} high, the row is at {y}");
+                }
+            });
+        }
+    }
+
     /// Made smaller, Windows has nothing of a window painted by itself.
     #[test]
     fn a_fence_is_painted_with_every_step_of_a_resize() {

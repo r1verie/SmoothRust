@@ -141,8 +141,9 @@ pub(crate) unsafe fn compose(f: &mut Fence, i: usize, wd: i32, ht: i32) -> Optio
         let Some(t) = tile else { return };
         let (sx, mut sy) = (r.left - sc(1), r.top - sc(1));
         // An expanded caption in the bottom rows would run past the layered surface. Lift the complete block just
-        // enough to keep every line inside the fence (it may then also cover its own icon / rows above).
-        if sy + t.h > surf.h { sy = (surf.h - t.h).max(0); }
+        // enough to keep every line inside the fence (it may then also cover its own icon / rows above). Not in a row that
+        // is cut off itself, and never a caption of ordinary length: those would stand on the names of the row above.
+        if max_lines == usize::MAX && r.bottom <= surf.h && sy + t.h > surf.h { sy = (surf.h - t.h).max(0); }
         surf.over(&t.px, t.w, t.h, sx, sy);
     };
     let mut tab = RECT { left: sc(TITLE_INSET), top: sc(4), right: 0, bottom: title_h - sc(4) };
