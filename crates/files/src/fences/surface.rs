@@ -60,9 +60,14 @@ impl Surface {
         if rr <= l || b <= t { return; }
         let d = (rad as f32).min((rr - l) as f32).min((b - t) as f32);
         let (sa, sr, sg, sb) = ((argb >> 24) & 255, (argb >> 16) & 255, (argb >> 8) & 255, argb & 255);
+        // Almost everywhere the same colour lies below: what came of it last time is used again.
+        let mut last = (0, blended(0, sa, sr, sg, sb));
+        let round = (d / 2.0).ceil() as i32;
         for y in t..b {
+            let row = (y * self.w) as usize;
+            let corners = y < t + round || y >= b - round;
             for x in l..rr {
-                if d > 0.0 {
+                if d > 0.0 && corners && (x < l + round || x >= rr - round) {
                     // the four corner circles
                     let (xf, yf) = ((x as f32) + 0.5, (y as f32) + 0.5);
                     let (lt, rt, tt, bt) = ((l as f32) + d / 2.0, (rr as f32) - d / 2.0, (t as f32) + d / 2.0, (b as f32) - d / 2.0);
@@ -73,7 +78,9 @@ impl Surface {
                         else { (-1.0, -1.0) };
                     if cx >= 0.0 && (xf - cx).powi(2) + (yf - cy).powi(2) > (d / 2.0).powi(2) { continue; }
                 }
-                self.blend(x, y, sa, sr, sg, sb);
+                let p = &mut self.px[row + x as usize];
+                if *p != last.0 { last = (*p, blended(*p, sa, sr, sg, sb)); }
+                *p = last.1;
             }
         }
     }
@@ -81,31 +88,13 @@ impl Surface {
     #[inline]
     pub(crate) fn blend(&mut self, x: i32, y: i32, sa: u32, sr: u32, sg: u32, sb: u32) {
         let k = (y * self.w + x) as usize;
-        let d = self.px[k];
-        let da = (d >> 24) & 255;
-        let oa = sa + da * (255 - sa) / 255;
-        if oa == 0 { self.px[k] = 0; return; }
-        let mix = |s: u32, d: u32| if sa == 255 { s } else { (s * sa + d * da * (255 - sa) / 255) / oa };
-        self.px[k] = (oa << 24) | (mix(sr, (d >> 16) & 255) << 16) | (mix(sg, (d >> 8) & 255) << 8) | mix(sb, d & 255);
+        self.px[k] = blended(self.px[k], sa, sr, sg, sb);
     }
 
-    /// Source-over a premultiplied RGBA scratch surface (DirectWrite grayscale coverage on a layered surface). The
-    /// destination stores straight alpha, so recover each covered pixel's color by dividing out its coverage (`over`
-    /// would multiply by alpha a second time and darken antialiased edges).
+    /// Source-over a premultiplied RGBA scratch surface (DirectWrite grayscale coverage on a layered surface).
     pub(crate) fn over_premultiplied(&mut self, scratch: &[u32], sw: i32, sh: i32, x0: i32, y0: i32) {
-        for sy in 0..sh {
-            let y = y0 + sy;
-            if y < 0 || y >= self.h { continue; }
-            for sx in 0..sw {
-                let x = x0 + sx;
-                if x < 0 || x >= self.w { continue; }
-                let s = scratch[(sy * sw + sx) as usize];
-                let sa = (s >> 24) & 255;
-                if sa == 0 { continue; }
-                let straight = |c: u32| ((c * 255 + sa / 2) / sa).min(255);
-                self.blend(x, y, sa, straight((s >> 16) & 255), straight((s >> 8) & 255), straight(s & 255));
-            }
-        }
+        let px: Vec<u32> = scratch.iter().map(|&p| straightened(p)).collect();
+        self.over(&px, sw, sh, x0, y0);
     }
 
     /// Source-over a straight-alpha scratch surface (read back from a GDI+ bitmap) at (x0, y0).
@@ -126,13 +115,69 @@ impl Surface {
 
     /// Premultiplies the buffer in place for UpdateLayeredWindow.
     pub(crate) fn premultiply(&mut self) {
+        let mut last = (0, 0);
         for p in self.px.iter_mut() {
             let v = *p;
             let a = (v >> 24) & 255;
             if a == 255 || a == 0 { continue; }
+            if v == last.0 { *p = last.1; continue; }
             let f = |c: u32| (c * a + 127) / 255;
             *p = (a << 24) | (f((v >> 16) & 255) << 16) | (f((v >> 8) & 255) << 8) | f(v & 255);
+            last = (v, *p);
         }
+    }
+}
+
+/// The straight-alpha colour `d` with another over it.
+#[inline]
+fn blended(d: u32, sa: u32, sr: u32, sg: u32, sb: u32) -> u32 {
+    let da = (d >> 24) & 255;
+    let oa = sa + da * (255 - sa) / 255;
+    if oa == 0 { return 0; }
+    let mix = |s: u32, d: u32| if sa == 255 { s } else { (s * sa + d * da * (255 - sa) / 255) / oa };
+    (oa << 24) | (mix(sr, (d >> 16) & 255) << 16) | (mix(sg, (d >> 8) & 255) << 8) | mix(sb, d & 255)
+}
+
+/// A premultiplied pixel in straight alpha: its colour is divided by its coverage, as `over` would multiply it a second
+/// time and darken the edges of the letters.
+#[inline]
+fn straightened(p: u32) -> u32 {
+    let a = p >> 24;
+    if a == 0 { return 0; }
+    let straight = |c: u32| ((c * 255 + a / 2) / a).min(255);
+    a << 24 | straight(p >> 16 & 255) << 16 | straight(p >> 8 & 255) << 8 | straight(p & 255)
+}
+
+/// A finished piece of a fence, a name or an icon with its shadow, in straight alpha.
+pub(crate) struct Tile { pub(crate) w: i32, pub(crate) h: i32, pub(crate) px: Vec<u32> }
+
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) enum TileKey {
+    Text { text: String, w: i32, h: i32, color: u32, lines: usize },
+    Icon { idx: i32, px: i32, dark: bool, era: u32 },
+}
+
+/// At about 10 KB each: some 4 MB at most.
+const TILES: usize = 400;
+thread_local! { pub(super) static KEPT: std::cell::RefCell<std::collections::HashMap<TileKey, std::rc::Rc<Tile>>> = std::cell::RefCell::new(std::collections::HashMap::new()); }
+
+/// The picture of `key`, made by `draw` the first time only. While a fence is resized its names and icons only change places.
+pub(crate) fn tile(key: TileKey, draw: impl FnOnce() -> Option<Tile>) -> Option<std::rc::Rc<Tile>> {
+    if let Some(t) = KEPT.with_borrow(|m| m.get(&key).cloned()) { return Some(t); }
+    let t = std::rc::Rc::new(draw()?);
+    KEPT.with_borrow_mut(|m| {
+        if m.len() >= TILES { m.clear(); }
+        m.insert(key, t.clone());
+    });
+    Some(t)
+}
+
+impl Tile {
+    /// What was drawn on `s`. `premultiplied`: by DirectWrite.
+    pub(crate) unsafe fn of(s: &Scratch, premultiplied: bool) -> Tile {
+        let mut px = unsafe { s.pixels() };
+        if premultiplied { px.iter_mut().for_each(|p| *p = straightened(*p)); }
+        Tile { w: s.w, h: s.h, px }
     }
 }
 

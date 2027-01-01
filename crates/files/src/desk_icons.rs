@@ -16,6 +16,7 @@ impl Drop for CachedIcon {
 
 thread_local! {
     static CACHE: RefCell<HashMap<i32, CachedIcon>> = RefCell::new(HashMap::new());
+    static ERA: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static PX: Cell<i32> = const { Cell::new(32) };
 }
 
@@ -162,7 +163,11 @@ pub unsafe fn icon_hbitmap(idx: i32, px: i32) -> HBITMAP {
 pub unsafe fn clear_cache(new_px: i32) {
     PX.set(new_px.max(1));
     CACHE.with_borrow_mut(|m| m.clear());
+    ERA.set(ERA.get().wrapping_add(1));
 }
+
+/// Another number after every `clear_cache`: pictures made from these icons are old then.
+pub(crate) fn era() -> u32 { ERA.get() }
 
 /// Cache-only icon lookup (never invokes Shell COM); callers holding a `RefCell` across paint call `ensure_cached` first (#722).
 pub(crate) fn get_cached(idx: i32, px: i32) -> *mut GpBitmap {

@@ -3,14 +3,60 @@ use super::*;
 /// Paints the fence: body and tabs at the bar's opacity, text and icons opaque with a shadow, through the compositor.
 pub(crate) unsafe fn paint(h: HWND, i: usize) {
     unsafe {
-    let c = colors();
-    let drag = SHEET_DRAG.lock().ok().and_then(|d| *d).filter(|d| d.dragging);
-    let marquee = MARQUEE.lock().ok().and_then(|m| *m).filter(|m| m.fence == i);
-    let Ok(mut f) = FENCES.lock() else { return };
-    let Some(f) = f.get_mut(i) else { return };
     let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     GetClientRect(h, &mut rc);
     let (wd, ht) = ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1));
+    let Ok(mut f) = FENCES.lock() else { return };
+    let Some(surf) = f.get_mut(i).and_then(|f| compose(f, i, wd, ht)) else { return };
+    drop(f);
+    // the surface goes up through a DIB section the window shows as a whole
+    let mut bmi: BITMAPINFO = std::mem::zeroed();
+    bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    bmi.bmiHeader.biWidth = wd;
+    bmi.bmiHeader.biHeight = -ht;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    let mut bits: *mut std::ffi::c_void = ptr::null_mut();
+    let bmp = CreateDIBSection(ptr::null_mut(), &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+    if bmp.is_null() || bits.is_null() { return; }
+    std::ptr::copy_nonoverlapping(surf.px.as_ptr(), bits as *mut u32, surf.px.len());
+    let screen = GetDC(ptr::null_mut());
+    let mdc = CreateCompatibleDC(screen);
+    ReleaseDC(ptr::null_mut(), screen);
+    let old_bmp = SelectObject(mdc, bmp);
+    let size = SIZE { cx: wd, cy: ht };
+    let pt_src = POINT { x: 0, y: 0 };
+    GetWindowRect(h, &mut rc);
+    let mut pt_dst = POINT { x: rc.left, y: rc.top };
+    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+    #[allow(clippy::unnecessary_mut_passed)] // windows-sys declares *mut POINT / *mut SIZE here
+    UpdateLayeredWindow(h, ptr::null_mut(), &mut pt_dst, &size, mdc, &pt_src, 0, &blend, ULW_ALPHA);
+    SelectObject(mdc, old_bmp);
+    DeleteDC(mdc);
+    DeleteObject(bmp);
+    }
+}
+
+/// Whether to look for the icon of `key` now. One that was not found is looked for again after a second, not with every step
+/// of a resize: for a file that is gone that takes a whole millisecond.
+fn look_again(key: &str) -> bool {
+    use std::time::Instant;
+    thread_local! { static MISSED: std::cell::RefCell<std::collections::HashMap<String, Instant>> = std::cell::RefCell::new(std::collections::HashMap::new()); }
+    MISSED.with_borrow_mut(|m| {
+        if m.get(key).is_some_and(|t| t.elapsed().as_secs() < 1) { return false; }
+        m.retain(|_, t| t.elapsed().as_secs() < 1);
+        m.insert(key.to_owned(), Instant::now());
+        true
+    })
+}
+
+/// The picture of fence `i` at `wd` x `ht`, ready for the window.
+pub(crate) unsafe fn compose(f: &mut Fence, i: usize, wd: i32, ht: i32) -> Option<Surface> {
+    unsafe {
+    let c = colors();
+    let rc = RECT { left: 0, top: 0, right: wd, bottom: ht };
+    let drag = SHEET_DRAG.lock().ok().and_then(|d| *d).filter(|d| d.dragging);
+    let marquee = MARQUEE.lock().ok().and_then(|m| *m).filter(|m| m.fence == i);
     let alpha = style::bar_opacity();
     let body_a = ((alpha as u32 * 255) / 100) as u8;
     // a body at zero opacity still must take the mouse: a floor keeps the window hit-testable
@@ -44,9 +90,11 @@ pub(crate) unsafe fn paint(h: HWND, i: usize) {
 
     // Text is drawn exactly like the topbar's clock/date: native DirectWrite glyphs straight onto the surface, with no
     // outline, blurred underlay or drop-shadow pass. Shadows belonged to the old GDI+ mask and only soften these edges.
-    let text_at = |surf: &mut Surface, s: &str, r: RECT, colorref: u32, left: bool| {
+    // `kept`: the name stays as it is when the fence gets another width, so its picture is used again.
+    let text_at = |surf: &mut Surface, s: &str, r: RECT, colorref: u32, left: bool, kept: bool| {
         let (tw, th) = ((r.right - r.left).max(1), (r.bottom - r.top).max(1));
-        if let Some(sc_) = Scratch::new(tw + sc(2), th + sc(2)) {
+        let draw = || {
+            let sc_ = Scratch::new(tw + sc(2), th + sc(2))?;
             let tr = RECT { left: sc(1), top: sc(1), right: tw + sc(1), bottom: th + sc(1) };
             // DirectWrite + Direct2D, the same text engine as the topbar clock/date. Transparent scratch requires its
             // premultiplied grayscale-alpha target; ClearType subpixel AA cannot be lifted from a DIB as a clean mask.
@@ -55,19 +103,18 @@ pub(crate) unsafe fn paint(h: HWND, i: usize) {
                 std::ptr::write_bytes(sc_.bits, 0, (sc_.w * sc_.h) as usize);
                 draw_text_gp(sc_.dc, s, tr, colorref, left);
             }
-            let px = sc_.pixels();
-            drop(sc_);
-            let (sx, sy) = (r.left - sc(1), r.top - sc(1));
-            if native { surf.over_premultiplied(&px, tw + sc(2), th + sc(2), sx, sy); }
-            else { surf.over(&px, tw + sc(2), th + sc(2), sx, sy); }
-        }
+            Some(Tile::of(&sc_, native))
+        };
+        let tile = if kept { tile(TileKey::Text { text: s.to_owned(), w: tw, h: th, color: colorref, lines: if left { 0 } else { 1 } }, draw) } else { draw().map(std::rc::Rc::new) };
+        if let Some(t) = tile { surf.over(&t.px, t.w, t.h, r.left - sc(1), r.top - sc(1)); }
     };
     // Icon captions follow the desktop's own label rules: the desktop tile's usable width and wrap_label's word/CJK
     // breaks, with a hard two-line limit and an ellipsis on the last line when more text remains. A short one-line
     // caption stays vertically centred exactly as before; a two-line caption uses the two reserved lines.
     let wrapped_text_at = |surf: &mut Surface, s: &str, r: RECT, colorref: u32, max_lines: usize| {
         let (tw, th) = ((r.right - r.left).max(1), (r.bottom - r.top).max(1));
-        if let Some(mut sc_) = Scratch::new(tw + sc(2), th + sc(2)) {
+        let tile = tile(TileKey::Text { text: s.to_owned(), w: tw, h: th, color: colorref, lines: max_lines.saturating_add(1).max(2) }, || {
+            let mut sc_ = Scratch::new(tw + sc(2), th + sc(2))?;
             let lines = wrapped_icon_label(sc_.dc, s, tw, max_lines);
             let line_h = fence_line_height(sc_.dc).max(1);
             let block_h = line_h * lines.len() as i32;
@@ -77,8 +124,7 @@ pub(crate) unsafe fn paint(h: HWND, i: usize) {
             let needed_h = (top + block_h + sc(1)).max(th + sc(2));
             if needed_h > sc_.h {
                 drop(sc_);
-                let Some(larger) = Scratch::new(tw + sc(2), needed_h) else { return };
-                sc_ = larger;
+                sc_ = Scratch::new(tw + sc(2), needed_h)?;
             }
             let mut native = true;
             for (i, line) in lines.iter().enumerate() {
@@ -90,32 +136,30 @@ pub(crate) unsafe fn paint(h: HWND, i: usize) {
                 std::ptr::write_bytes(sc_.bits, 0, (sc_.w * sc_.h) as usize);
                 draw_text_gp(sc_.dc, s, RECT { left: sc(1), top: sc(1), right: tw + sc(1), bottom: sc(1) + th }, colorref, false);
             }
-            let (sw, sh) = (sc_.w, sc_.h);
-            let px = sc_.pixels();
-            drop(sc_);
-            let (sx, mut sy) = (r.left - sc(1), r.top - sc(1));
-            // An expanded caption in the bottom rows would run past the layered surface. Lift the complete block just
-            // enough to keep every line inside the fence (it may then also cover its own icon / rows above).
-            if sy + sh > surf.h { sy = (surf.h - sh).max(0); }
-            if native { surf.over_premultiplied(&px, sw, sh, sx, sy); }
-            else { surf.over(&px, sw, sh, sx, sy); }
-        }
+            Some(Tile::of(&sc_, native))
+        });
+        let Some(t) = tile else { return };
+        let (sx, mut sy) = (r.left - sc(1), r.top - sc(1));
+        // An expanded caption in the bottom rows would run past the layered surface. Lift the complete block just
+        // enough to keep every line inside the fence (it may then also cover its own icon / rows above).
+        if sy + t.h > surf.h { sy = (surf.h - t.h).max(0); }
+        surf.over(&t.px, t.w, t.h, sx, sy);
     };
     let mut tab = RECT { left: sc(TITLE_INSET), top: sc(4), right: 0, bottom: title_h - sc(4) };
     for (k, sh) in f.sheets.iter().enumerate() {
         tab.right = tab.left + tab_width(k);
         let picked = drag.is_some_and(|d| d.fence == i && d.from == k);
-        text_at(&mut surf, &sh.title, tab, if picked { c.dim } else { c.text }, false);
+        text_at(&mut surf, &sh.title, tab, if picked { c.dim } else { c.text }, false, true);
         tab.left = tab.right + sc(TAB_GAP);
     }
     tab.right = tab.left + sc(PLUS_W);
-    text_at(&mut surf, "+", tab, c.text, false);
+    text_at(&mut surf, "+", tab, c.text, false, true);
 
     let selected = f.sel.borrow().items.clone();
     let item_drag = ITEM_DRAG.lock().ok().and_then(|d| *d).filter(|d| d.dragging && d.fence == i);
     let releasing = item_drag.is_some();
     let drop_target = item_drag.and_then(|d| d.target);
-    let Some(sh) = f.sheets.get_mut(f.active) else { return };
+    let Some(sh) = f.sheets.get_mut(f.active) else { return None };
     let big = sh.view == View::Icons;
     let n = sh.items.len();
     let sel_fill = if c.dark { style::mix(c.body, 0xFFFFFF, 0.14) } else { style::mix(c.body, 0x000000, 0.10) };
@@ -134,12 +178,12 @@ pub(crate) unsafe fn paint(h: HWND, i: usize) {
             surf.fill_round(RECT { left: x, top: y, right: x + cw, bottom: y + ch }, fill, sc(4));
         }
         let Some(name) = sh.items.get(k) else { continue };
-        let path = item_path(sh, name);
-        let key = path.to_string_lossy().into_owned();
+        // The disk is asked where the file is once, not with every step of a resize.
+        let key = sh.dir().map_or_else(|| name.clone(), |d| d.join(name).to_string_lossy().into_owned());
         let mut idx = ICONS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key).map(|(_, v)| *v).unwrap_or(-1);
-        if idx < 0 {
+        if idx < 0 && look_again(&key) {
             let mut fi: SHFILEINFOW = std::mem::zeroed();
-            if SHGetFileInfoW(w(&key).as_ptr(), 0, &mut fi, size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_SMALLICON) != 0 && fi.iIcon >= 0 {
+            if SHGetFileInfoW(w(&item_path(sh, name).to_string_lossy()).as_ptr(), 0, &mut fi, size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_SMALLICON) != 0 && fi.iIcon >= 0 {
                 let mut m = ICONS.lock().unwrap_or_else(|e| e.into_inner());
                 if m.len() > 1024 { m.clear(); }
                 m.push((key.clone(), fi.iIcon));
@@ -151,22 +195,25 @@ pub(crate) unsafe fn paint(h: HWND, i: usize) {
             // Draw the cached high-DPI GpBitmap directly. The old HICON round-trip (GpBitmap -> GDI HICON -> GpBitmap
             // through GdipCreateBitmapFromHICON) dropped most of a shell-provided RGBA icon's pixels; Notepad--'s
             // blue document icon became only its thin outline. This is the same cached bitmap the desktop paints.
-            let gp = desk_icons::ensure_cached(idx, ipx);
-            if !gp.is_null() {
-                if let Some(sc_) = Scratch::new(ipx, ipx) {
-                    draw_cached_icon_gp(sc_.dc, gp, ipx);
-                    let px = sc_.pixels();
-                    drop(sc_);
-                    let shadow = icon_shadow_pixels(&px, c.dark);
-                    let step = sc(1).max(1);
-                    if c.dark {
-                        for (dx, dy) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] { surf.over(&shadow, ipx, ipx, ix + dx, iy + dy); }
-                    } else {
-                        surf.over(&shadow, ipx, ipx, ix + step, iy + step);
-                    }
-                    surf.over(&px, ipx, ipx, ix, iy);
+            // Its shadow is part of the kept picture.
+            let edge = sc(1).max(1);
+            let icon = tile(TileKey::Icon { idx, px: ipx, dark: c.dark, era: desk_icons::era() }, || {
+                let gp = desk_icons::ensure_cached(idx, ipx);
+                if gp.is_null() { return None; }
+                let sc_ = Scratch::new(ipx, ipx)?;
+                draw_cached_icon_gp(sc_.dc, gp, ipx);
+                let px = sc_.pixels();
+                let shadow = icon_shadow_pixels(&px, c.dark);
+                let mut all = Surface::new(ipx + edge * 2, ipx + edge * 2);
+                if c.dark {
+                    for (dx, dy) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] { all.over(&shadow, ipx, ipx, edge + dx, edge + dy); }
+                } else {
+                    all.over(&shadow, ipx, ipx, edge * 2, edge * 2);
                 }
-            }
+                all.over(&px, ipx, ipx, edge, edge);
+                Some(Tile { w: all.w, h: all.h, px: all.px })
+            });
+            if let Some(t) = icon { surf.over(&t.px, t.w, t.h, ix - edge, iy - edge); }
         }
         let label = crate::shown_name(name, true);
         if big {
@@ -178,8 +225,11 @@ pub(crate) unsafe fn paint(h: HWND, i: usize) {
                 wrapped_text_at(&mut surf, &label, tr, c.text, MAX_ICON_LABEL_LINES);
             }
         } else {
-            let tr = RECT { left: x + sc(24), top: y, right: x + cw - sc(2), bottom: y + ch };
-            text_at(&mut surf, &label, tr, c.text, true);
+            // a name that fits is as wide as it is, whatever the width of the fence
+            let (left, room) = (x + sc(24), cw - sc(26));
+            let whole = text_width(&label) + sc(4);
+            let tr = RECT { left, top: y, right: left + room.min(whole), bottom: y + ch };
+            text_at(&mut surf, &label, tr, c.text, true, whole <= room);
         }
     }
     // Selected icon captions are drawn last, with no line limit or ellipsis, so the full name may extend past its
@@ -205,7 +255,7 @@ pub(crate) unsafe fn paint(h: HWND, i: usize) {
             t!("把桌面图标拖进来", "Drop desktop icons here", ja: "デスクトップのアイコンをここへ", pt: "Solte ícones aqui", zh: "把桌面图标拖进来", es: "Arrastra iconos aquí", de: "Symbole hier ablegen", fr: "Déposez des icônes ici", tr: "Simgeleri buraya bırak", tw: "把桌面圖示拖進來", ko: "아이콘을 여기에 끌어놓기", pl: "Upuść tu ikony z pulpitu")
         };
         let tr = RECT { left: PAD, top: title_h + PAD, right: rc.right - PAD, bottom: rc.bottom - PAD };
-        text_at(&mut surf, hint, tr, c.dim, false);
+        text_at(&mut surf, hint, tr, c.dim, false, false);
     }
     // Rubber-band outline and translucent accent fill are drawn last, above icons and labels.
     if let Some(m) = marquee {
@@ -221,30 +271,6 @@ pub(crate) unsafe fn paint(h: HWND, i: usize) {
         }
     }
     surf.premultiply();
-    // the surface goes up through a DIB section the window shows as a whole
-    let mut bmi: BITMAPINFO = std::mem::zeroed();
-    bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-    bmi.bmiHeader.biWidth = wd;
-    bmi.bmiHeader.biHeight = -ht;
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    let mut bits: *mut std::ffi::c_void = ptr::null_mut();
-    let bmp = CreateDIBSection(ptr::null_mut(), &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
-    if bmp.is_null() || bits.is_null() { return; }
-    std::ptr::copy_nonoverlapping(surf.px.as_ptr(), bits as *mut u32, surf.px.len());
-    let screen = GetDC(ptr::null_mut());
-    let mdc = CreateCompatibleDC(screen);
-    ReleaseDC(ptr::null_mut(), screen);
-    let old_bmp = SelectObject(mdc, bmp);
-    let size = SIZE { cx: wd, cy: ht };
-    let pt_src = POINT { x: 0, y: 0 };
-    GetWindowRect(h, &mut rc);
-    let mut pt_dst = POINT { x: rc.left, y: rc.top };
-    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-    #[allow(clippy::unnecessary_mut_passed)] // windows-sys declares *mut POINT / *mut SIZE here
-    UpdateLayeredWindow(h, ptr::null_mut(), &mut pt_dst, &size, mdc, &pt_src, 0, &blend, ULW_ALPHA);
-    SelectObject(mdc, old_bmp);
-    DeleteDC(mdc);
-    DeleteObject(bmp);
+    Some(surf)
     }
 }

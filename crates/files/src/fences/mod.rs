@@ -92,7 +92,8 @@ static FENCES: Mutex<Vec<Fence>> = Mutex::new(Vec::new());
 static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static IN_MOVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // a fence drag is applying SetWindowPos right now
-static ICONS: Mutex<Vec<(String, i32)>> = Mutex::new(Vec::new()); // file path -> system image-list index, kept while the session runs
+static SIZING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // an edge of a fence is being pulled
+static ICONS: Mutex<Vec<(String, i32)>> = Mutex::new(Vec::new()); // the file (its name alone when it is of the desktop) -> system image-list index, kept while the session runs
 
 /// Crash/diagnosis trace for the fence windows: one line per tracked event into %APPDATA%\WinRust\fence-trace.log.
 pub(crate) fn trace(msg: &str) {

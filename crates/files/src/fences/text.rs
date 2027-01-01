@@ -20,6 +20,23 @@ pub(crate) unsafe fn measure_fence_text(dc: HDC, s: &str) -> (i32, i32) {
     }
 }
 
+/// How wide a name of the list is, measured once.
+pub(crate) unsafe fn text_width(s: &str) -> i32 {
+    thread_local! { static WIDTHS: std::cell::RefCell<std::collections::HashMap<String, i32>> = std::cell::RefCell::new(std::collections::HashMap::new()); }
+    if let Some(w) = WIDTHS.with_borrow(|m| m.get(s).copied()) { return w; }
+    let w = unsafe {
+        let dc = CreateCompatibleDC(ptr::null_mut());
+        let w = measure_fence_text(dc, s).0;
+        DeleteDC(dc);
+        w
+    };
+    WIDTHS.with_borrow_mut(|m| {
+        if m.len() >= 1024 { m.clear(); }
+        m.insert(s.to_owned(), w);
+    });
+    w
+}
+
 pub(crate) unsafe fn fence_line_height(dc: HDC) -> i32 {
     let hit = FENCE_LINE_H.with(|h| h.get());
     if hit > 0 { return hit; }

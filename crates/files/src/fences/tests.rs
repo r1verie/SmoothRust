@@ -703,4 +703,96 @@
         assert!(!refresh_sheet_folder(&mut back_sh), "folder polling preserves the saved manual order");
         assert_eq!(back_sh.items, order);
         let _ = fs::remove_dir_all(&base);
-    }}
+    }
+    /// A fence with the programs of Windows, as its folder or (`items`) as files of the desktop.
+    fn full_fence(items: bool) -> Fence {
+        let dir = PathBuf::from(env::var_os("WINDIR").unwrap()).join("System32");
+        let mut names: Vec<String> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".exe")).collect();
+        names.sort();
+        names.truncate(24);
+        let mut f = fence_with(&[]);
+        f.sheets[0].items = names;
+        f.sheets[0].folder = (!items).then_some(dir);
+        f
+    }
+
+    /// One at a time: two threads that ask Windows for the same new icons at once do not get the same pictures. The program has
+    /// one thread for all its fences.
+    unsafe fn with_gdiplus(run: impl FnOnce()) {
+        use windows_sys::Win32::Graphics::GdiPlus::*;
+        static TURN: Mutex<()> = Mutex::new(());
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            let (mut tok, mut inp): (usize, GdiplusStartupInput) = (0, std::mem::zeroed());
+            inp.GdiplusVersion = 1;
+            assert_eq!(GdiplusStartup(&mut tok, &inp, ptr::null_mut()), 0);
+            ui::set_dpi(96);
+            run();
+        }
+    }
+
+    /// Kept names and icons look exactly like new ones, in both views, at any width and with a name marked.
+    #[test]
+    fn a_resized_fence_looks_like_one_that_was_just_opened() {
+        unsafe {
+            with_gdiplus(|| for view in [View::Icons, View::List] {
+                let mut f = full_fence(false);
+                f.sheets[0].view = view;
+                f.sel.borrow_mut().select_only(3);
+                for (w, h) in [(300, 300), (520, 400), (130, 500), (300, 301)] {
+                    let kept = compose(&mut f, 0, w, h).unwrap().px;
+                    surface::KEPT.with_borrow_mut(|m| m.clear());
+                    assert!(kept == compose(&mut f, 0, w, h).unwrap().px, "{view:?} {w}x{h}");
+                    assert!(kept.iter().filter(|&&p| p != kept[(w * h / 2) as usize]).count() > 1000, "something is in it");
+                }
+            });
+        }
+    }
+
+    /// Made smaller, Windows has nothing of a window painted by itself.
+    #[test]
+    fn a_fence_is_painted_with_every_step_of_a_resize() {
+        unsafe {
+            thread_local! { static PAINTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+            unsafe extern "system" fn count(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+                if m == WM_PAINT { PAINTED.set(PAINTED.get() + 1); }
+                unsafe { if matches!(m, WM_PAINT | WM_SIZE | WM_ENTERSIZEMOVE) { fence_proc(h, m, wp, lp) } else { windows_sys::Win32::UI::Shell::DefSubclassProc(h, m, wp, lp) } }
+            }
+            let h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w("Static").as_ptr(), ptr::null(), WS_POPUP, 0, 0, 300, 300, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null());
+            SetWindowLongPtrW(h, GWLP_USERDATA, 9999); // no such fence: it only counts
+            ShowWindow(h, SW_SHOWNOACTIVATE);
+            windows_sys::Win32::UI::Shell::SetWindowSubclass(h, Some(count), 1, 0);
+            SendMessageW(h, WM_ENTERSIZEMOVE, 0, 0);
+            for (k, side) in [280, 320, 250].into_iter().enumerate() {
+                SetWindowPos(h, ptr::null_mut(), 0, 0, side, side, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                assert_eq!(PAINTED.get(), k as u32 + 1);
+            }
+            SIZING.store(false, std::sync::atomic::Ordering::Relaxed);
+            DestroyWindow(h);
+        }
+    }
+
+    #[test]
+    #[ignore = "a measurement: how long a step of a resize takes"]
+    fn measure_a_resize() {
+        unsafe {
+            with_gdiplus(|| for (what, items) in [("folder", false), ("items", true)] {
+                let mut f = full_fence(items);
+                if items { f.sheets[0].items = sh::desktop_dirs().iter().flat_map(|d| fs::read_dir(d).unwrap().flatten()).map(|e| e.file_name().to_string_lossy().into_owned()).take(24).collect(); }
+                let t = std::time::Instant::now();
+                for k in 0..f.sheets[0].items.len() { item_path(&f.sheets[0], &f.sheets[0].items[k]); }
+                println!("{} files, asking the disk for them {:.2} ms", f.sheets[0].items.len(), t.elapsed().as_secs_f64() * 1000.0);
+                compose(&mut f, 0, 500, 400);
+                let mut times: Vec<f64> = (0..200).map(|k| {
+                    let t = std::time::Instant::now();
+                    compose(&mut f, 0, 400 + k * 2, 400 + k);
+                    t.elapsed().as_secs_f64() * 1000.0
+                }).collect();
+                times.sort_by(f64::total_cmp);
+                let t = std::time::Instant::now();
+                for k in 0..200 { let mut s = Surface::new(400 + k * 2, 400 + k); s.fill_round(RECT { left: 0, top: 0, right: s.w, bottom: s.h }, 0x80202020, 8); s.premultiply(); }
+                println!("{what}: middle {:.2} ms, slow {:.2} ms; the body alone {:.2} ms", times[100], times[190], t.elapsed().as_secs_f64() * 5.0);
+            });
+        }
+    }

@@ -48,8 +48,17 @@ pub(crate) unsafe extern "system" fn fence_proc(h: HWND, m: u32, wp: WPARAM, lp:
         }
         // the bar's colour or opacity changed: repaint at once (the broadcast reaches owned popups too)
         m if m == winrust_common::style::msg() => { winrust_common::style::reload(); InvalidateRect(h, ptr::null(), 0); 0 }
+        // While its edge is pulled the picture goes along with every step, before the mouse is asked again. Windows itself
+        // has nothing painted when a window gets smaller, and when it grows only once no mouse message waits.
+        WM_ENTERSIZEMOVE => { SIZING.store(true, std::sync::atomic::Ordering::Relaxed); 0 }
+        WM_SIZE if SIZING.load(std::sync::atomic::Ordering::Relaxed) => {
+            InvalidateRect(h, ptr::null(), 0);
+            UpdateWindow(h);
+            0
+        }
         // the system move/resize (WM_NCHITTEST's HTCAPTION / HT edges) has ended: keep the new place and size
         WM_EXITSIZEMOVE => {
+            SIZING.store(false, std::sync::atomic::Ordering::Relaxed);
             let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             GetWindowRect(h, &mut rc);
             if let Ok(mut f) = FENCES.lock() { if let Some(f) = f.get_mut(i) { f.x = rc.left; f.y = rc.top; f.w = rc.right - rc.left; f.h = rc.bottom - rc.top; } }
