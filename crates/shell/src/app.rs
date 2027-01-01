@@ -685,6 +685,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
+        power::WATCHED.store(matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Quick(_))), Relaxed);
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {

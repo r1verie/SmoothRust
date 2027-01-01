@@ -390,6 +390,11 @@ fn told(tx: &Sender<Cmd>) {
     let _ = unsafe { PowerSettingRegisterNotification(&CURRENT, DEVICE_NOTIFY_CALLBACK, HANDLE(&p as *const _ as _), &mut handle) };
 }
 
+/// Is a slider for the brightness to be seen? Only then a screen on a cable is asked again and again whether somebody
+/// turned it up or down with its own buttons. Its answer takes some 60 ms, and for that long nothing on the screen moves:
+/// windows being dragged stuttered with every question. The laptop's own panel tells by itself (`told`).
+pub static WATCHED: AtomicBool = AtomicBool::new(false);
+
 pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
     let (tx, rx) = channel::<Cmd>();
     let own_tx = tx.clone();
@@ -403,11 +408,14 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                 let Ok(c) = rx.recv() else { break };
                 c
             } else {
-                let interval = if crate::util::idle_seconds() > 45 { 3500 } else { 1500 };
+                let interval = if !WATCHED.load(Ordering::Relaxed) || crate::util::idle_seconds() > 45 { 3500 } else { 1500 };
                 match rx.recv_timeout(std::time::Duration::from_millis(interval)) {
                     Ok(c) => c,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(_) => {
+                        if !WATCHED.load(Ordering::Relaxed) {
+                            continue;
+                        }
                         let mut changed = false;
                         for s in &mut screens {
                             if let Some(v) = level(s.monitor, internal, None) {
