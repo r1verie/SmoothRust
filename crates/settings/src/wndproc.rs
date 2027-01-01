@@ -167,6 +167,10 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 net_arrived(hwnd);
                 0
             }
+            WM_WARM => {
+                SetTimer(hwnd, FILL_TIMER, 10, None);
+                0
+            }
             // one page a tick: input and painting go on in between
             WM_TIMER if wp == FILL_TIMER => {
                 let next = APP.with_borrow(|a| (0..a.pages.len()).find(|&i| a.pages[i].rows.is_empty() && !matches!(i, APPS_PAGE | DEFAULT_APPS_PAGE | CLEAN_PAGE) && !a.filled.contains(&i)));

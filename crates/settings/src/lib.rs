@@ -69,7 +69,7 @@ use std::{
 use sys::wide;
 use windows_sys::Win32::{
     Foundation::*,
-    Graphics::Gdi::*,
+    Graphics::{Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute}, Gdi::*},
     System::{
         LibraryLoader::GetModuleHandleW,
         Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
@@ -158,27 +158,43 @@ pub fn run(args: &[String], icon: u16, show: fn(&str)) {
             SetWindowPos(hwnd, null_mut(), q.x, q.y, q.w, q.h, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         let show = winrust_common::window_memory::restore(hwnd, "smooth-settings");
-        bright::refresh(ping);
+        // Windows puts a window up at once, plain white until it is painted, and the first time that takes a while.
+        // One that is cloaked counts as visible, so it is painted before anybody sees it.
+        let cloak = |on: i32| _ = DwmSetWindowAttribute(hwnd, DWMWA_CLOAK as u32, &on as *const _ as _, 4);
+        cloak(1);
         ShowWindow(hwnd, show);
-        wifi::watch(hwnd);
-        UpdateWindow(hwnd);
-        winrust_common::fg::force(hwnd);
-        overview::refresh();
-        bt::refresh(ping);
         if let Some(page) = start {
             goto(hwnd, page); // reads the page fresh and starts what it needs (a Wi-Fi scan, the Bluetooth lists)
             if let Some(q) = app_query.as_deref() {
                 apply_app_query(hwnd, q);
             }
         }
+        UpdateWindow(hwnd);
+        cloak(0);
+        winrust_common::fg::force(hwnd);
+        overview::refresh();
+        bt::refresh(ping);
+        wifi::watch(hwnd);
+        bright::refresh(ping); // only now: while a monitor on a cable answers, nothing on the screen moves
         SetTimer(hwnd, 2, 4000, None);
-        SetTimer(hwnd, FILL_TIMER, 10, None);
+        warm_up();
         let mut m: MSG = std::mem::zeroed();
         while winrust_common::msg::next(&mut m) {
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
     }
+}
+
+/// Read the pages that are not on screen once in a thread, for nothing but the time it takes: what Windows has to load or
+/// to ask a disk for is then at hand when the window reads them itself (`FILL_TIMER`), and it does not stand still for that.
+fn warm_up() {
+    let hwnd = MAIN.load(std::sync::atomic::Ordering::Relaxed);
+    std::thread::spawn(move || {
+        com::hold_mta();
+        drop(pages_for(|i| i != NET_PAGE)); // the network is read in a thread of its own anyway
+        unsafe { PostMessageW(hwnd as HWND, WM_WARM, 0, 0) };
+    });
 }
 
 #[cfg(test)]
