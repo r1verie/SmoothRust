@@ -1107,6 +1107,9 @@ impl App {
                     self.later(Tick::Charger, CHARGER);
                 }
             }
+            // Without Explorer it is our own tray that says so. Our strips are as they were, and every change of them
+            // makes all programs lay out their windows again.
+            Ev::Explorer if shell::active() => {}
             Ev::Explorer => {
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {

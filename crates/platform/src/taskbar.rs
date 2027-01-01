@@ -207,13 +207,17 @@ pub fn hide_early() {
     });
 }
 /// Wait until our bar is drawn, and Explorer is the desktop and has a taskbar. If another taskbar is there first it does not become the desktop,
-/// and then neither the settings of Windows nor its keys work. `false`: not wanted any more.
+/// and then neither the settings of Windows nor its keys work. Where we are the shell it never comes, and only our bar counts.
+/// `false`: not wanted any more.
 pub fn after_explorer(time: Duration, wanted: impl Fn() -> bool) -> bool {
     let since = Instant::now();
-    while wanted() && since.elapsed() < time && (!DRAWN.load(SeqCst) || unsafe { GetShellWindow() }.is_invalid() || explorer_bars().is_empty()) {
+    while wanted() && since.elapsed() < time && !ready(DRAWN.load(SeqCst), crate::shell::active(), || !unsafe { GetShellWindow() }.is_invalid() && !explorer_bars().is_empty()) {
         std::thread::sleep(Duration::from_millis(50));
     }
     wanted()
+}
+fn ready(drawn: bool, alone: bool, explorer: impl Fn() -> bool) -> bool {
+    drawn && (alone || explorer())
 }
 /// Hide what Explorer has shown again.
 pub fn cover() {
@@ -415,6 +419,13 @@ mod tests {
             }
             DestroyWindow(h).unwrap();
         }
+    }
+
+    #[test]
+    fn nobody_waits_for_explorer_where_there_is_none() {
+        assert!(ready(true, true, || false));
+        assert!(!ready(false, true, || true), "our bar first");
+        assert!(!ready(true, false, || false) && ready(true, false, || true));
     }
 
     #[test]

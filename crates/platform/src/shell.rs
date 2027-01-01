@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::OnceLock;
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -60,8 +61,13 @@ pub fn hide_minimised() {
     let mut m = MINIMIZEDMETRICS { cbSize: size_of::<MINIMIZEDMETRICS>() as u32, iArrange: MINIMIZEDMETRICS_ARRANGE(ARW_HIDE), ..Default::default() };
     let _ = unsafe { SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, m.cbSize, Some(&mut m as *mut _ as _), Default::default()) };
 }
-/// What maximised windows may cover of the monitor this lies on. Waits for the other programs to hear of it.
+/// What maximised windows may cover of the monitor this lies on. Waits for the other programs to hear of it, and all of
+/// them lay themselves out again, the desktop with its icons too: so not if it is like that already.
 pub fn work_area(r: RECT) {
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if unsafe { GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mut m) }.as_bool() && m.rcWork == r {
+        return;
+    }
     let mut now = r;
     let _ = unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut now as *mut _ as _), SPIF_SENDCHANGE) };
 }
