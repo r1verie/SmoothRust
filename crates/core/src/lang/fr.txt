@@ -695,3 +695,7 @@ They keep the gap on every side of the screen = Elles le gardent de chaque côt�
 Reverse the wheel for volume = Inverser la molette pour le volume
 Scroll down on the bar for louder = Défiler vers le bas sur la barre augmente le volume
 Put “app:”, “file:”, “folder:” or an ending such as “.pdf:” before the words to find only those. = Mettez « app: », « file: », « folder: » ou une extension comme « .pdf: » devant les mots pour ne trouver que cela.
+Program, folder, file or address = Programme, dossier, fichier ou adresse
+Browse… = Parcourir…
+Run window = Fenêtre Exécuter
+Win+R opens ours instead of the one of Windows = Win+R ouvre la nôtre au lieu de celle de Windows

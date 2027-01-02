@@ -58,6 +58,8 @@ pub enum Key {
     DeskDismiss,
     /// Win+Shift+S: a picture of the screen.
     Snip,
+    /// Win+R, where the Run window is ours.
+    Run,
     /// Win+Shift+R: record the screen, or stop.
     Record,
     /// One of the shortcuts the user made: modifiers << 16 | key, as in `OWN`.
@@ -131,6 +133,8 @@ pub static FIND: AtomicBool = AtomicBool::new(false);
 /// Win+Shift+R is for our recorder; while it runs that is so in any case.
 pub static RECORDER: AtomicBool = AtomicBool::new(false);
 pub static RECORDING: AtomicBool = AtomicBool::new(false);
+/// Win+R is for our Run window.
+pub static RUN: AtomicBool = AtomicBool::new(false);
 /// Win+Shift+S is for our snipping tool.
 pub static SNIPPER: AtomicBool = AtomicBool::new(false);
 /// How many shortcuts of their own a user can have.
@@ -228,6 +232,7 @@ struct On {
     tasks: bool,
     find: bool,
     recorder: bool,
+    run: bool,
     snipper: bool,
     own: [u32; OWN_MAX],
     record: bool,
@@ -449,6 +454,7 @@ impl Machine {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     0x45 if on.files && !self.shift => Some(Key::Files),
                     0x52 if on.recorder && self.shift => Some(Key::Record),
+                    0x52 if on.run && !self.shift => Some(Key::Run),
                     0x53 if on.snipper && self.shift => Some(Key::Snip),
                     0x53 if self.shift && SMOOTH_SNIP.load(Relaxed) => Some(Key::Native(vk, true)),
                     _ if !on.win => None,
@@ -552,6 +558,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     snipper: SNIPPER.load(Relaxed),
                     own: std::array::from_fn(|i| OWN[i].load(Relaxed)),
                     record: RECORD.load(Relaxed),
+                    run: RUN.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -619,7 +626,7 @@ fn window(h: isize) -> HWND {
 fn share(on: bool) {
     let h = HOST.load(Relaxed);
     if h != 0 {
-        let bits: usize = if on { ((SETTINGS_KEY.load(Relaxed) as usize & 3) << 11) | [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &RECORDER, &SMOOTH_SNIP].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum::<usize>() | CHORDS.iter().enumerate().map(|(i, c)| ((c.load(Relaxed) as u64 & 0xfff) << (13 + 12 * i)) as usize).sum::<usize>() | (LAYOUTS.load(Relaxed) as usize) << 61 } else { 0usize };
+        let bits: usize = if on { ((SETTINGS_KEY.load(Relaxed) as usize & 3) << 11) | [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &RECORDER, &SMOOTH_SNIP].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum::<usize>() | CHORDS.iter().enumerate().map(|(i, c)| ((c.load(Relaxed) as u64 & 0xfff) << (13 + 12 * i)) as usize).sum::<usize>() | (LAYOUTS.load(Relaxed) as usize) << 61 | (RUN.load(Relaxed) as usize) << 62 } else { 0usize };
         unsafe {
             let _ = SetPropW(window(h), NOTE, Some(HANDLE(bits as _)));
             for (o, name) in OWN.iter().zip(own_notes()) {
@@ -656,6 +663,7 @@ fn ours_to_answer() -> bool {
             let bits = GetPropW(window(host), NOTE).0 as usize;
             SETTINGS_KEY.store(((bits >> 11) & 3) as u32, Relaxed);
             LAYOUTS.store(bits >> 61 & 1 != 0, Relaxed);
+            RUN.store(bits >> 62 & 1 != 0, Relaxed);
             CHORDS.iter().enumerate().for_each(|(i, c)| c.store((bits as u64 >> (13 + 12 * i) & 0xfff) as u32, Relaxed));
             for (i, b) in [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &RECORDER, &SMOOTH_SNIP].iter().enumerate() {
                 b.store(bits >> i & 1 != 0, Relaxed);
@@ -714,6 +722,7 @@ impl Key {
             Key::Find => (18, 0),
             Key::Record => (21, 0),
             Key::Snip => (22, 0),
+            Key::Run => (23, 0),
             Key::Own(k) => (19, k as isize),
             Key::Recorded(k) => (20, k as isize),
             Key::SwitchOpen(back) => (30, back as isize),
@@ -746,6 +755,7 @@ impl Key {
             20 => Key::Recorded(b as u32),
             21 => Key::Record,
             22 => Key::Snip,
+            23 => Key::Run,
             30 => Key::SwitchOpen(b != 0),
             _ => return None,
         })
@@ -975,11 +985,19 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, files: false, tasks: false, find: false, recorder: false, snipper: false, own: [0; OWN_MAX], record: false, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, files: false, tasks: false, find: false, recorder: false, snipper: false, own: [0; OWN_MAX], record: false, run: false, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
     const LWIN: u16 = VK_LWIN.0;
+    #[test]
+    fn win_r_is_ours_where_it_is_wanted() {
+        let keys = [(LWIN, true), (0x52, true), (0x52, false), (LWIN, false)];
+        let hit = |on: &On| run(&mut Machine::default(), on, &keys).iter().filter_map(|v| v.key).collect::<Vec<_>>();
+        assert_eq!(hit(&On { run: true, ..ALL }), [Key::Run], "and Start does not open afterwards");
+        assert_eq!(hit(&On { run: true, recorder: true, ..ALL }), [Key::Run]);
+        assert!(hit(&ALL).is_empty());
+    }
     #[test]
     fn shortcuts_of_ones_own() {
         let c = CTRL | super::ALT | VK_F9.0;
@@ -1072,7 +1090,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, recorder: false, snipper: false, own: [0; OWN_MAX], record: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, recorder: false, snipper: false, own: [0; OWN_MAX], record: false, run: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -1121,7 +1139,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, recorder: false, snipper: false, own: [0; OWN_MAX], record: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, recorder: false, snipper: false, own: [0; OWN_MAX], record: false, run: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -1170,7 +1188,7 @@ mod tests {
     }
     #[test]
     fn keys_survive_the_way_to_the_shell() {
-        for k in [Key::Record, Key::Snip, Key::Win, Key::App(8, true), Key::App(0, false), Key::Quick, Key::Tray, Key::Search, Key::Clips, Key::Switch(true), Key::Switch(false), Key::SwitchDone, Key::SwitchKey(0x31), Key::VolumeUp, Key::VolumeDown, Key::Mute, Key::Notifications, Key::Sound, Key::Files, Key::Tasks, Key::Own(9 << 16 | 0x54), Key::Recorded(0), Key::Native(0x53, true)] {
+        for k in [Key::Record, Key::Run, Key::Snip, Key::Win, Key::App(8, true), Key::App(0, false), Key::Quick, Key::Tray, Key::Search, Key::Clips, Key::Switch(true), Key::Switch(false), Key::SwitchDone, Key::SwitchKey(0x31), Key::VolumeUp, Key::VolumeDown, Key::Mute, Key::Notifications, Key::Sound, Key::Files, Key::Tasks, Key::Own(9 << 16 | 0x54), Key::Recorded(0), Key::Native(0x53, true)] {
             let (a, b) = k.pack();
             assert_eq!(Key::unpack(a, b), Some(k));
         }

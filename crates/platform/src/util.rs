@@ -286,6 +286,21 @@ pub fn run_in(target: &str, args: &str, admin: bool, dir: &str) -> bool {
         r.0 as isize > 32
     }
 }
+/// `run_in` for a line somebody typed: when nothing can be opened, Windows says so in its own message.
+pub fn run_said(target: &str, args: &str, admin: bool, dir: &str) {
+    let [file, args, dir] = [target, args, dir].map(HSTRING::from);
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: if admin { w!("runas") } else { PCWSTR::null() },
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    let _ = unsafe { ShellExecuteExW(&mut i) };
+}
 /// Start a program as administrator and wait until it has ended: whether it said that all went well. Windows asks the user
 /// first, who may say no. Not on the thread of the interface.
 pub fn run_high(target: &str, args: &str) -> bool {

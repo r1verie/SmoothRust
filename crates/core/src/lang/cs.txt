@@ -695,3 +695,7 @@ They keep the gap on every side of the screen = Drží ji na každé straně obr
 Reverse the wheel for volume = Obrátit kolečko pro hlasitost
 Scroll down on the bar for louder = Posouvání dolů na liště zesiluje
 Put “app:”, “file:”, “folder:” or an ending such as “.pdf:” before the words to find only those. = Napište „app:“, „file:“, „folder:“ nebo příponu jako „.pdf:“ před slova a najdou se jen takové.
+Program, folder, file or address = Program, složka, soubor nebo adresa
+Browse… = Procházet…
+Run window = Okno Spustit
+Win+R opens ours instead of the one of Windows = Win+R otevře naše místo okna Windows

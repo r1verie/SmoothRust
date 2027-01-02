@@ -694,3 +694,7 @@ They keep the gap on every side of the screen = Он остаётся с каж�
 Reverse the wheel for volume = Обратное колесо для громкости
 Scroll down on the bar for louder = Прокрутка вниз на панели делает громче
 Put “app:”, “file:”, “folder:” or an ending such as “.pdf:” before the words to find only those. = Напишите «app:», «file:», «folder:» или расширение, например «.pdf:», перед словами, чтобы найти только их.
+Program, folder, file or address = Программа, папка, файл или адрес
+Browse… = Обзор…
+Run window = Окно «Выполнить»
+Win+R opens ours instead of the one of Windows = Win+R открывает наше окно вместо окна Windows

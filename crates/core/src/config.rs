@@ -192,6 +192,8 @@ pub struct General {
     pub own_texts: bool,
     /// Command Prompt and PowerShell in the right-click menus open in the terminal in here.
     pub own_terminal: bool,
+    /// Win+R opens the Run window in here. That of Windows needs Explorer.
+    pub run_window: bool,
     /// Films and music in the file manager open in the player in here. Windows offers it under "Open with" either way.
     pub own_media: bool,
     /// Another task manager that opens instead of the built-in one. Empty: the built-in one.
@@ -550,6 +552,7 @@ impl Default for General {
             own_pictures: true,
             own_texts: true,
             own_terminal: true,
+            run_window: true,
             own_media: false,
             tasks_exe: String::new(),
             own_desktop: true,

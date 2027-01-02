@@ -697,3 +697,7 @@ They keep the gap on every side of the screen = 在螢幕的每一側都保持�
 Reverse the wheel for volume = 反轉音量滾輪方向
 Scroll down on the bar for louder = 在列上向下捲動可提高音量
 Put “app:”, “file:”, “folder:” or an ending such as “.pdf:” before the words to find only those. = 在關鍵字前加上「app:」、「file:」、「folder:」或「.pdf:」這樣的副檔名，即可只搜尋這一類。
+Program, folder, file or address = 程式、資料夾、檔案或位址
+Browse… = 瀏覽…
+Run window = 執行視窗
+Win+R opens ours instead of the one of Windows = Win+R 開啟我們的視窗，而不是 Windows 的

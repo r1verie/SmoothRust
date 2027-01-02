@@ -696,3 +696,7 @@ They keep the gap on every side of the screen = 화면의 모든 쪽에 여백�
 Reverse the wheel for volume = 음량 휠 방향 반대로
 Scroll down on the bar for louder = 막대에서 아래로 굴리면 소리가 커집니다
 Put “app:”, “file:”, “folder:” or an ending such as “.pdf:” before the words to find only those. = 단어 앞에 ‘app:’, ‘file:’, ‘folder:’ 또는 ‘.pdf:’ 같은 확장자를 붙이면 그것만 찾습니다.
+Program, folder, file or address = 프로그램, 폴더, 파일 또는 주소
+Browse… = 찾아보기…
+Run window = 실행 창
+Win+R opens ours instead of the one of Windows = Win+R이 Windows 창 대신 우리 창을 엽니다

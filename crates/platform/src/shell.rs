@@ -114,6 +114,8 @@ pub fn run_dialog() -> bool {
         // Known by its number only, and that for thirty years.
         let Some(f) = GetProcAddress(lib, PCSTR(61 as _)) else { return false };
         let show: Dialog = std::mem::transmute(f);
+        // Our threads are of another kind, in which its button to look for a file hangs for ever.
+        windows::Win32::System::Com::CoUninitialize();
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
         // It belongs to nobody, so it does not come forward by itself.
         let me = GetCurrentThreadId();

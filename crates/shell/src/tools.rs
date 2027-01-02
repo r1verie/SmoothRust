@@ -51,7 +51,7 @@ pub const TOOLS: &[Tool] = &[
     tool("DirectX Diagnostic Tool", "dxdiag.exe", g::INFO, "dxdiag"),
     tool("Windows version", "winver.exe", g::INFO, "winver"),
 ];
-const RUN: &str = "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}";
+pub const RUN: &str = "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}";
 
 fn is_address(line: &str) -> bool {
     ["shell:", "ms-settings:"].iter().any(|s| line.len() > s.len() && line.get(..s.len()).is_some_and(|b| b.eq_ignore_ascii_case(s)))
@@ -91,6 +91,21 @@ pub fn run(line: &str, admin: bool) -> bool {
     let Some((what, args)) = command(line) else { return false };
     // Consoles start where the Run window starts them.
     util::run_in(&what, &args, admin, &std::env::var("USERPROFILE").unwrap_or_default())
+}
+
+/// A line of the Run window: a program, a folder, a file or an address. Windows says so itself when there is none.
+pub fn open_line(line: &str, admin: bool) {
+    let line = smooth_core::run::expand(line, |n| std::env::var(n).ok());
+    let (what, args) = smooth_core::run::split(&line, |p| Path::new(p).exists());
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    // The programs and panels of Windows by their short names.
+    if !Path::new(&what).exists() {
+        if let Some((program, all)) = command(&format!("{what} {args}")) {
+            util::run_in(&program, &all, admin, &home);
+            return;
+        }
+    }
+    util::run_said(&what, &args, admin, &home);
 }
 
 fn found(title: &str, sub: &str, glyph: char, line: &str, score: i32) -> Hit {

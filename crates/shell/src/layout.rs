@@ -180,6 +180,13 @@ pub fn upper(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), y.round(), s.0, s.1)
 }
 
+/// The lower left corner, where the Run window of Windows is, clear of the bar.
+pub fn corner(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    let bar = reserved_depth(st).max(MARGIN);
+    let of = |e: smooth_core::config::Edge| if st.cfg.bar.edge == e { bar } else { MARGIN };
+    rect(of(smooth_core::config::Edge::Left) + 4.0, (ctx.h - of(smooth_core::config::Edge::Bottom) - 4.0 - s.1).max(MARGIN).round(), s.0, s.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +202,18 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn run_is_small_and_stands_in_the_corner() {
+        for edge in Edge::ALL.iter().copied() {
+            let (ctx, mut st) = screen(1920.0, 1080.0);
+            st.cfg.bar.edge = edge;
+            let s = crate::views::run::size(&st, ctx);
+            assert!(s.0 <= 414.0 && s.1 <= 200.0, "no larger than that of Windows");
+            let r = corner(&st, ctx, s);
+            assert!(r.x < 100.0 && r.bottom() <= 1080.0 - MARGIN);
+            assert!(edge != Edge::Bottom || r.bottom() <= 1080.0 - reserved_depth(&st));
+        }
     }
     #[test]
     fn start_keeps_the_edge_of_the_apps_where_its_button_is() {

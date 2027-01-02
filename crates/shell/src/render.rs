@@ -295,6 +295,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "run" | "run-list" => {
+            st.field = Some(Field::Run);
+            st.ran = ["explorer.exe", "cmd", "sysdm.cpl", "services.msc", "appdata"].map(String::from).to_vec();
+            st.ran_open = name == "run-list";
+            let mut line = TextBox::new("explorer.exe");
+            line.select_all();
+            st.drafts.insert(Field::Run, line);
+            What::Run
+        }
         "gpu" => What::Widget(Island::Gpu),
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-bar" => What::Menu(Menu::Bar),
@@ -917,7 +926,7 @@ pub(crate) mod tests {
     fn highlights_keep_apart() {
         on_stage(|gfx| {
         let sh = &gfx.shared;
-        let mut names: Vec<String> = "home home-exact month notes start search search:file search-many code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-record pill-paused pill-saving pill-film film pill-music"
+        let mut names: Vec<String> = "home home-exact month notes start search search:file search-many code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather run run-list menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-record pill-paused pill-saving pill-film film pill-music"
             .split(' ')
             .map(String::from)
             .collect();

@@ -16,6 +16,7 @@ pub mod looks;
 pub mod quickadd;
 pub mod refresh;
 pub mod release;
+pub mod run;
 pub mod removal;
 pub mod search;
 pub mod start;

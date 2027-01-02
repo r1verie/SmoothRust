@@ -209,6 +209,8 @@ pub struct App {
     pub gfx: Rc<Gfx>,
     pub st: State,
     pub motion: Motion,
+    /// What the Run window begins with, after a file was looked for.
+    pub run_text: Option<String>,
     pub run: Run,
     pub link: Link,
     rx: Receiver<Msg>,
@@ -403,6 +405,7 @@ impl App {
             gfx,
             st,
             motion: Motion::default(),
+            run_text: None,
             run,
             link,
             rx,
@@ -1698,6 +1701,10 @@ impl App {
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
+            Msg::ChosenRun(text) => {
+                self.run_text = Some(text);
+                self.open(What::Run, None, None);
+            }
             Msg::ChosenTasks(path) => self.set(move |c| c.general.tasks_exe.clone_from(&path)),
             Msg::Refused(id, why) => {
                 let name = self.st.app_name(&id);
@@ -1940,6 +1947,7 @@ impl App {
         keys::TASKS.store(on && g.own_tasks, Relaxed);
         keys::FIND.store(on && g.find_key && g.find_chord == 0, Relaxed);
         keys::RECORDER.store(on && g.record_key, Relaxed);
+        keys::RUN.store(on && g.run_window, Relaxed);
         keys::SNIPPER.store(on && g.snip_key, Relaxed);
         // The permanent list handles WM_CONTEXTMENU and Space itself.
         let explorer_desk = on && g.own_desktop && !self.st.permanent.active;
@@ -1952,7 +1960,7 @@ impl App {
             // Refresh Windows' live desktop layout while Explorer still owns the desktop.
             util::thread("win-layout", || { rust_explorer::capture_windows_layout(); });
         }
-        if snip || layouts || self.st.cfg.bar.layout || win_only || alt_tab || own_keys || on && (win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.record_key || g.snip_key || g.settings_key != 0 || g.settings_chord != 0 || g.snip_chord != 0) {
+        if snip || layouts || self.st.cfg.bar.layout || win_only || alt_tab || own_keys || on && (win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.record_key || g.run_window || g.snip_key || g.settings_key != 0 || g.settings_chord != 0 || g.snip_chord != 0) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2536,6 +2544,16 @@ impl App {
                 self.refresh_apps();
             }
             What::Clips => self.open_clips(),
+            What::Run => {
+                // The last one stands there and is replaced by what is typed, as in the window of Windows.
+                self.st.ran = os::ran::lines();
+                self.st.ran_open = false;
+                let text = self.run_text.take().or_else(|| self.st.ran.first().cloned()).unwrap_or_default();
+                let mut line = TextBox::new(&text);
+                line.select_all();
+                self.st.drafts.insert(Field::Run, line);
+                self.set_field(Some(Field::Run));
+            }
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
@@ -3044,7 +3062,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.own_files, g.own_tasks, g.own_desktop, g.own_pictures, g.own_texts, g.smooth_snip, (g.settings_key, g.settings_chord, g.find_chord, g.clips_chord, g.snip_chord), g.touchpad_gestures), (g.find_key, g.record_key), g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            ((g.own_files, g.own_tasks, g.own_desktop, g.own_pictures, g.own_texts, g.smooth_snip, (g.settings_key, g.settings_chord, g.find_chord, g.clips_chord, g.snip_chord), g.touchpad_gestures), (g.find_key, g.record_key, g.run_window), g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if was.keys != now.keys {
             self.take_keys();

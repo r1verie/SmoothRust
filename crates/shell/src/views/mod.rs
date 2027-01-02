@@ -5,6 +5,7 @@ pub mod find;
 pub mod home;
 pub mod menu;
 pub mod quick;
+pub mod run;
 pub mod settings;
 pub mod start;
 pub mod switcher;
@@ -56,6 +57,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
         What::Find => tr("Quick search").into(),
+        What::Run => tr("Run").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => clips::shot_name(st).into(),
@@ -95,6 +97,7 @@ pub fn topics(w: &What) -> u32 {
         What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Find => SEARCH | ICONS | EDIT | VIEW,
         What::Code => PILL | VIEW,
+        What::Run => EDIT | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
@@ -156,6 +159,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::StartFolder(id) => (format!("folder{id}"), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}{}", settings::finding(st))),
+        What::Run => (format!("run{}", st.ran_open), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -169,6 +173,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Start => start::size(st, sh, ctx),
         What::StartFolder(_) => start::folder_size(st, ctx),
         What::Find => find::size(st, ctx),
+        What::Run => run::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
@@ -223,6 +228,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Start => start::draw(ui),
         What::StartFolder(_) => start::folder(ui),
         What::Find => find::draw(ui),
+        What::Run => run::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),

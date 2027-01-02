@@ -17,6 +17,7 @@ pub mod media;
 pub mod net;
 pub mod notify;
 pub mod power;
+pub mod ran;
 pub mod privacy;
 pub mod refresh;
 pub mod shell;

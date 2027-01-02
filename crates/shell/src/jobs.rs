@@ -106,6 +106,8 @@ pub enum Msg {
     /// A file or folder that keys are to open.
     ChosenTarget(String),
     ChosenTasks(String),
+    /// What the Run window is to begin with.
+    ChosenRun(String),
     /// An app that Windows would not start, and what it says about that.
     Refused(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
@@ -615,6 +617,13 @@ pub fn choose_icon(link: &Link, id: String) {
         if let Some(p) = crate::pick::picture() {
             link.send(Msg::ChosenIcon(id, p));
         }
+    });
+}
+pub fn choose_run(link: &Link, was: String) {
+    let link = link.clone();
+    thread("run", move || {
+        let found = crate::pick::any(false).map(|p| if p.contains(' ') { format!("\"{p}\"") } else { p });
+        link.send(Msg::ChosenRun(found.unwrap_or(was)));
     });
 }
 pub fn choose_tasks(link: &Link) {

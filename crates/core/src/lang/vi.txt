@@ -698,3 +698,7 @@ They keep the gap on every side of the screen = Giữ khoảng trống ở mọi
 Reverse the wheel for volume = Đảo chiều con lăn cho âm lượng
 Scroll down on the bar for louder = Cuộn xuống trên thanh để tăng âm lượng
 Put “app:”, “file:”, “folder:” or an ending such as “.pdf:” before the words to find only those. = Viết “app:”, “file:”, “folder:” hoặc một đuôi tệp như “.pdf:” trước các từ để chỉ tìm loại đó.
+Program, folder, file or address = Chương trình, thư mục, tệp hoặc địa chỉ
+Browse… = Duyệt…
+Run window = Cửa sổ Chạy
+Win+R opens ours instead of the one of Windows = Win+R mở cửa sổ của chúng tôi thay cho của Windows

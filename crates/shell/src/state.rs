@@ -29,6 +29,7 @@ pub enum What {
     StartFolder(u32),
     /// The quick search in the upper part of the screen.
     Find,
+    Run,
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -123,6 +124,7 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    Run,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -270,6 +272,12 @@ pub enum Act {
     Url(String),
     /// A line as for the Run window, and whether as administrator.
     Run(String, bool),
+    /// What stands in the Run window, or stood there before. `true`: as administrator.
+    RunLine(String, bool),
+    /// What was typed there before.
+    RunList,
+    /// Look for the file.
+    RunBrowse,
     /// Choose the keys that open this app or path, or forget them.
     OwnKey(String),
     OwnKeyGone(String),
@@ -514,6 +522,9 @@ pub struct State {
     pub places: Vec<(isize, String)>,
     /// The next keys are the new ones for this shortcut: 0 the quick search, 1 the settings, 2 what was copied.
     pub rebinding: Option<usize>,
+    /// The lines of the Run window, the newest first, and whether they are to be seen.
+    pub ran: Vec<String>,
+    pub ran_open: bool,
     /// The default settings were asked for once. The second click does it.
     pub restoring: bool,
     pub autostart: bool,
@@ -656,6 +667,8 @@ impl State {
             held: vec![],
             places: vec![],
             rebinding: None,
+            ran: vec![],
+            ran_open: false,
             restoring: false,
             autostart: false,
             helper: Default::default(),

@@ -1077,6 +1077,7 @@ impl App {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start | What::Find => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Run => Some(Field::Run),
             What::Settings(_) => Some(Field::Find),
             _ => None,
         }
@@ -1254,6 +1255,11 @@ impl App {
                 }
                 return self.show_folder(None);
             }
+            VK_ESCAPE if self.panel() == Some(&What::Run) && self.st.ran_open => {
+                self.st.ran_open = false;
+                self.dirty |= topic::VIEW;
+                return;
+            }
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE => {
                 match self.st.field {
@@ -1293,6 +1299,23 @@ impl App {
                 self.dirty |= topic::SEARCH;
                 return;
             }
+            // Down the list of what was typed before, which shows itself, and up again.
+            VK_UP | VK_DOWN if self.st.field == Some(Field::Run) && self.focus.is_none() && !self.st.ran.is_empty() => {
+                let at = self.st.ran.iter().position(|l| l == self.st.draft(Field::Run));
+                let last = self.st.ran.len() - 1;
+                let to = match at {
+                    Some(_) if !self.st.ran_open => at.unwrap_or(0),
+                    Some(i) if k == VK_DOWN => (i + 1).min(last),
+                    Some(i) => i.saturating_sub(1),
+                    None => 0,
+                };
+                self.st.ran_open = true;
+                let mut line = TextBox::new(&self.st.ran[to]);
+                line.select_all();
+                self.st.drafts.insert(Field::Run, line);
+                self.dirty |= topic::EDIT | topic::VIEW;
+                return;
+            }
             VK_RETURN if self.focus.is_none() => {
                 if searching {
                     let hit = self.st.results.get(self.st.selected).cloned();
@@ -1300,6 +1323,8 @@ impl App {
                         let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_) | Act::Run(_, true))).map(|m| m.2.clone());
                         self.act(admin.unwrap_or(h.act), self.keyboard());
                     }
+                } else if self.st.field == Some(Field::Run) && ctrl && shift {
+                    self.act(Act::RunLine(self.st.draft(Field::Run).to_string(), true), self.keyboard());
                 } else if let Some(f) = self.st.field {
                     self.submit(f);
                 } else if let Some(What::Welcome(n)) = self.panel() {
@@ -1607,6 +1632,7 @@ impl App {
             }
             Key::Search => toggle(self, What::Start, false),
             Key::Find => toggle(self, What::Find, false),
+            Key::Run => toggle(self, What::Run, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
@@ -1713,6 +1739,7 @@ impl App {
                 let own = self.st.general().own_files;
                 return util::thread("open", move || crate::parts::open(true, own));
             }
+            VK_R if self.st.general().run_window => return self.key(keys::Key::Run),
             VK_R => {
                 self.close(false);
                 return util::thread("run", || {

@@ -697,3 +697,7 @@ They keep the gap on every side of the screen = 画面のすべての側に余�
 Reverse the wheel for volume = 音量のホイール方向を反転
 Scroll down on the bar for louder = バーの上で下に回すと音量が上がります
 Put “app:”, “file:”, “folder:” or an ending such as “.pdf:” before the words to find only those. = 言葉の前に「app:」「file:」「folder:」、または「.pdf:」のような拡張子を付けると、その種類だけを検索します。
+Program, folder, file or address = プログラム、フォルダー、ファイル、アドレス
+Browse… = 参照…
+Run window = ファイル名を指定して実行
+Win+R opens ours instead of the one of Windows = Win+R で Windows のものの代わりに開きます

@@ -695,3 +695,7 @@ They keep the gap on every side of the screen = A képernyő minden oldalán meg
 Reverse the wheel for volume = Görgő megfordítása a hangerőhöz
 Scroll down on the bar for louder = A sávon lefelé görgetve hangosabb
 Put “app:”, “file:”, “folder:” or an ending such as “.pdf:” before the words to find only those. = Írj „app:”, „file:”, „folder:” vagy egy kiterjesztést, például „.pdf:” a szavak elé, hogy csak azokat találd meg.
+Program, folder, file or address = Program, mappa, fájl vagy cím
+Browse… = Tallózás…
+Run window = Futtatás ablak
+Win+R opens ours instead of the one of Windows = A Win+R a miénket nyitja a Windowsé helyett

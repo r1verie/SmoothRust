@@ -697,3 +697,7 @@ They keep the gap on every side of the screen = Ekranın her kenarında bu boşl
 Reverse the wheel for volume = Ses için tekerleği ters çevir
 Scroll down on the bar for louder = Çubukta aşağı kaydırmak sesi açar
 Put “app:”, “file:”, “folder:” or an ending such as “.pdf:” before the words to find only those. = Yalnızca onları bulmak için sözcüklerin önüne “app:”, “file:”, “folder:” veya “.pdf:” gibi bir uzantı yazın.
+Program, folder, file or address = Program, klasör, dosya veya adres
+Browse… = Gözat…
+Run window = Çalıştır penceresi
+Win+R opens ours instead of the one of Windows = Win+R, Windows’unki yerine bizimkini açar

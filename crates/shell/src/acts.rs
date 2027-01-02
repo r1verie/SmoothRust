@@ -503,6 +503,30 @@ impl App {
                 let own = if files { g.own_files } else { g.own_tasks };
                 util::thread("open", move || crate::parts::open(files, own));
             }
+            Act::RunLine(line, admin) => {
+                let line = line.trim().to_string();
+                if line.is_empty() {
+                    return;
+                }
+                self.expect();
+                self.close(false);
+                util::thread("run", move || {
+                    smooth_platform::ran::add(&line);
+                    crate::tools::open_line(&line, admin);
+                });
+            }
+            Act::RunList => {
+                self.st.ran_open ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::RunBrowse => {
+                let was = self.st.draft(Field::Run).to_string();
+                self.expect();
+                self.close(false);
+                jobs::choose_run(&self.link, was);
+            }
+            // The same window as with Win+R.
+            Act::Run(line, _) if self.st.general().run_window && line == crate::tools::RUN => self.open(What::Run, Some(at.monitor), None),
             Act::Run(line, admin) => {
                 self.expect();
                 self.close(false);
@@ -888,6 +912,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::Run => self.act(Act::RunLine(self.st.draft(f).to_string(), false), self.keyboard()),
             Field::FolderName => self.set_field(None),
             Field::Search | Field::Filter | Field::Clips | Field::Find => {}
             Field::Todo | Field::Agenda => {
