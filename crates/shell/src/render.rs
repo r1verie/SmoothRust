@@ -295,6 +295,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "hidden" | "hiding" => {
+            st.cfg.search.hidden = vec![st.apps[3].id.clone(), st.apps[5].id.clone()];
+            st.hiding = name == "hiding";
+            What::Settings(Page::Search)
+        }
         "run" | "run-list" => {
             st.field = Some(Field::Run);
             st.ran = ["explorer.exe", "cmd", "sysdm.cpl", "services.msc", "appdata"].map(String::from).to_vec();
@@ -926,7 +931,7 @@ pub(crate) mod tests {
     fn highlights_keep_apart() {
         on_stage(|gfx| {
         let sh = &gfx.shared;
-        let mut names: Vec<String> = "home home-exact month notes start search search:file search-many code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather run run-list menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-record pill-paused pill-saving pill-film film pill-music"
+        let mut names: Vec<String> = "home home-exact month notes start search search:file search-many code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather run run-list hidden hiding menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-record pill-paused pill-saving pill-film film pill-music"
             .split(' ')
             .map(String::from)
             .collect();

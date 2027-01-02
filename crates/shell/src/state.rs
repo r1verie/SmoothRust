@@ -178,6 +178,10 @@ pub enum Act {
     MoveOut(u32, String),
     Uninstall(String),
     HideApp(String),
+    /// Leave an app out of Start and the search, or let it in again.
+    HideStart(String, bool),
+    /// The list of all apps in the settings, to hide some.
+    ChooseHidden,
     ChooseIcon(String),
     /// Another task manager.
     ChooseTasks,
@@ -525,6 +529,8 @@ pub struct State {
     /// The lines of the Run window, the newest first, and whether they are to be seen.
     pub ran: Vec<String>,
     pub ran_open: bool,
+    /// The settings list all apps, to hide some of them.
+    pub hiding: bool,
     /// The default settings were asked for once. The second click does it.
     pub restoring: bool,
     pub autostart: bool,
@@ -669,6 +675,7 @@ impl State {
             rebinding: None,
             ran: vec![],
             ran_open: false,
+            hiding: false,
             restoring: false,
             autostart: false,
             helper: Default::default(),
@@ -734,6 +741,24 @@ impl State {
     pub fn program(&self, name: &str) -> Option<String> {
         let same = |p: &str| p.contains('\\') && p.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(name));
         self.apps.iter().find(|a| same(&a.target)).map(|a| a.id.clone())
+    }
+    /// The user wants this app neither in Start nor in the search.
+    pub fn hides(&self, id: &str) -> bool {
+        self.cfg.search.hidden.iter().any(|h| h == id)
+    }
+    /// A hidden app is not to be found by its file either, nor by a shortcut to it.
+    pub fn hides_file(&self, path: &str) -> bool {
+        if self.cfg.search.hidden.is_empty() {
+            return false;
+        }
+        let at = std::path::Path::new(path);
+        let link = at.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url"));
+        let name = at.file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        self.apps.iter().filter(|a| self.hides(&a.id)).any(|a| a.target.eq_ignore_ascii_case(path) || link && a.name.to_lowercase() == name)
+    }
+    /// What Start and the search show.
+    pub fn apps_shown(&self) -> impl Iterator<Item = &smooth_platform::apps::App> {
+        self.apps.iter().filter(|a| !self.hides(&a.id))
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)

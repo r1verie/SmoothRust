@@ -41,11 +41,11 @@ fn pin_rows(st: &State) -> usize {
 }
 
 /// The apps listed below the pins.
-fn listed(st: &State) -> &[smooth_platform::apps::App] {
+fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     if st.cfg.search.all_apps {
-        &st.apps
+        st.apps_shown().collect()
     } else {
-        &[]
+        vec![]
     }
 }
 fn searching(st: &State) -> bool {

@@ -51,6 +51,8 @@ pub const TOOLS: &[Tool] = &[
     tool("DirectX Diagnostic Tool", "dxdiag.exe", g::INFO, "dxdiag"),
     tool("Windows version", "winver.exe", g::INFO, "winver"),
 ];
+/// The same as an app of Windows.
+pub const RUN_APP: &str = "Microsoft.Windows.Shell.RunDialog";
 pub const RUN: &str = "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}";
 
 fn is_address(line: &str) -> bool {
@@ -121,6 +123,7 @@ pub fn hits(st: &State, q: &str) -> Vec<Hit> {
     let named = |n: &str| st.apps.iter().any(|a| a.name.eq_ignore_ascii_case(n));
     let (name, args) = split(q);
     let mut known = false;
+    let hidden = |n: &str| st.apps.iter().any(|a| a.name.eq_ignore_ascii_case(n) && st.hides(&a.id));
     for t in TOOLS {
         let file = split(t.line).0;
         known |= args.is_empty() && (file.eq_ignore_ascii_case(q) || Path::new(file).file_stem().is_some_and(|s| s.eq_ignore_ascii_case(q)));
@@ -129,6 +132,9 @@ pub fn hits(st: &State, q: &str) -> Vec<Hit> {
             // A line and a nickname count from their start: "exe" is in nearly all of them.
             search::score(q, n).filter(|s| i < 2 || *s >= 800)
         }).max() else { continue };
+        if hidden(tr(t.name)) || hidden(t.name) {
+            continue;
+        }
         // It is there as an app already, unless it is called by its other name.
         if (named(tr(t.name)) || named(t.name)) && search::score(q, t.name).or(search::score(q, tr(t.name))).is_some() {
             continue;

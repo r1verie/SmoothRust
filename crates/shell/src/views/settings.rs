@@ -676,6 +676,19 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.section(own("Hidden apps"));
+            let label = if st.hiding { own("Done") } else { own("Choose…") };
+            l.button(own("Hide apps"), own("Start and search leave them out. They stay installed"), label, Act::ChooseHidden);
+            if st.hiding {
+                l.section(own("Shown in Start and search"));
+            }
+            for a in st.apps.iter().filter(|a| st.hiding || st.hides(&a.id)) {
+                if st.hiding {
+                    l.switch(&a.name, "", !st.hides(&a.id), Act::HideStart(a.id.clone(), !st.hides(&a.id)));
+                } else {
+                    l.button(&a.name, "", tr("Show again"), Act::HideStart(a.id.clone(), false));
+                }
+            }
             l.section(tr("Shortcuts in Start"));
             l.toggle(tr("File Explorer"), "", cfg.search.explorer, |c| c.search.explorer ^= true);
             l.toggle(tr("Downloads"), "", cfg.search.downloads, |c| c.search.downloads ^= true);

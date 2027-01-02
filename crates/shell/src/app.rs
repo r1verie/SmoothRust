@@ -1639,7 +1639,7 @@ impl App {
                 if st.draft(Field::Search).trim() == q {
                     let path = smooth_platform::files::typed_path(&q).is_some();
                     st.results.retain(|h| !path && !matches!(h.icon, IconRef::File(_)));
-                    let more = crate::search::programs(st, &q).into_iter().chain(v.iter().map(crate::search::file_hit));
+                    let more = crate::search::programs(st, &q).into_iter().chain(v.iter().filter(|f| !st.hides_file(&f.path)).map(crate::search::file_hit)).collect::<Vec<_>>();
                     crate::search::join(&mut st.results, more);
                     crate::search::sort(&mut st.results);
                     self.dirty |= topic::SEARCH;
@@ -1648,7 +1648,7 @@ impl App {
             Msg::Inside(q, v, done) => {
                 if st.draft(Field::Search).trim() == q {
                     let wait = if done { vec![] } else { crate::search::results(st, &q) };
-                    st.results = v.iter().map(crate::search::file_hit).chain(wait).collect();
+                    st.results = v.iter().filter(|f| !st.hides_file(&f.path)).map(crate::search::file_hit).chain(wait).collect();
                     st.selected = st.selected.min(st.results.len().saturating_sub(1));
                     self.dirty |= topic::SEARCH;
                 }
@@ -3121,6 +3121,9 @@ impl App {
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();
+        }
+        if was.search.hidden != now.search.hidden {
+            self.refresh_search();
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);

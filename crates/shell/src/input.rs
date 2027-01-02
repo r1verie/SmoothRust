@@ -1723,7 +1723,7 @@ impl App {
         }
     }
     /// What Windows does with Win and a letter. Only asked for when Windows did not get to see the keys.
-    fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
+    pub(crate) fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
         let program = match k {
             VK_L => return util::session::lock(),
             VK_SPACE => return self.next_layout(shift, true),

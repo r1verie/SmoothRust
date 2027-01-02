@@ -440,6 +440,8 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Apps that neither Start nor the search shows. They stay installed.
+    pub hidden: Vec<String>,
     /// Folders beside the power button of Start. Off until they are wanted.
     pub explorer: bool,
     pub downloads: bool,
@@ -706,7 +708,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, everywhere: false, everything: false, recent: true, all_apps: true, explorer: false, downloads: false, documents: false, pictures: false, videos: false }
+        Self { engine: Engine::Google, files: true, everywhere: false, everything: false, recent: true, all_apps: true, hidden: vec![], explorer: false, downloads: false, documents: false, pictures: false, videos: false }
     }
 }
 impl Default for Alerts {
@@ -822,6 +824,7 @@ impl Config {
         (b.pins, b.hidden_apps, b.icons) = (was.bar.pins, was.bar.hidden_apps, was.bar.icons);
         (b.tray_pins, b.tray_order) = (was.bar.tray_pins, was.bar.tray_order);
         (b.start_pins, b.start_folders) = (was.bar.start_pins, was.bar.start_folders);
+        self.search.hidden = was.search.hidden;
         self.weather = was.weather;
         self.alerts.muted = was.alerts.muted;
         self.games.exes = was.games.exes;

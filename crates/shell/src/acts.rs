@@ -160,6 +160,23 @@ impl App {
                     if !c.bar.hidden_apps.contains(&id) { c.bar.hidden_apps.push(id); }
                 });
             }
+            Act::HideStart(id, on) => {
+                if on && self.st.start_pins().contains(&id) {
+                    self.arrange(|p| p.set_pin(&id, false));
+                }
+                // In the settings one sees it happen.
+                if on && !matches!(self.panel(), Some(What::Settings(_))) {
+                    self.say(&format!("{}: {}", self.st.app_name(&id), smooth_core::i18n::own("hidden from Start and search")), &format!("{} → {}", tr("Settings"), tr("Start and search")));
+                }
+                self.set(|c| {
+                    c.search.hidden.retain(|h| *h != id);
+                    if on { c.search.hidden.push(id); }
+                });
+            }
+            Act::ChooseHidden => {
+                self.st.hiding ^= true;
+                self.dirty |= topic::VIEW;
+            }
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -526,7 +543,7 @@ impl App {
                 jobs::choose_run(&self.link, was);
             }
             // The same window as with Win+R.
-            Act::Run(line, _) if self.st.general().run_window && line == crate::tools::RUN => self.open(What::Run, Some(at.monitor), None),
+            Act::Run(line, _) if line == crate::tools::RUN => self.run_window(at.monitor),
             Act::Run(line, admin) => {
                 self.expect();
                 self.close(false);
@@ -810,7 +827,18 @@ impl App {
             });
         }
     }
+    /// Ours, or that of Windows, which its own entry among the apps does not open without Explorer.
+    fn run_window(&mut self, monitor: isize) {
+        if self.st.general().run_window {
+            self.open(What::Run, Some(monitor), None);
+        } else {
+            self.native(windows::Win32::UI::Input::KeyboardAndMouse::VK_R, false);
+        }
+    }
     fn launch(&mut self, id: String, admin: bool) {
+        if id == crate::tools::RUN_APP {
+            return self.run_window(self.keyboard().monitor);
+        }
         self.expect();
         self.close(false);
         self.starts(&id);

@@ -73,6 +73,7 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
     let bar = st.pins().iter().any(|p| p == id) && !st.cfg.bar.hidden_apps.iter().any(|h| h == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
+    v.push((g::HIDE, own("Hide from Start and search"), Act::HideStart(id.into(), true)));
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
         // Steam asks by itself, and the list of Windows has a button of its own.
@@ -127,7 +128,7 @@ pub fn programs(st: &State, query: &str) -> Vec<Hit> {
         return vec![];
     }
     let mut v: Vec<(i32, Hit)> = vec![];
-    for a in st.apps.iter().filter(|a| a.target.contains(":\\")) {
+    for a in st.apps_shown().filter(|a| a.target.contains(":\\")) {
         let name = a.target.rsplit('\\').next().unwrap_or_default();
         let score = if q.is_empty() { Some(0) } else { search::score(q, name).max(search::score(q, &a.name)) };
         if let Some(s) = score.filter(|_| only.fits(&name.to_lowercase(), false) && !v.iter().any(|h| has(std::slice::from_ref(&h.1), &a.target))) {
@@ -138,7 +139,7 @@ pub fn programs(st: &State, query: &str) -> Vec<Hit> {
     v.into_iter().map(|h| h.1).collect()
 }
 fn apps(st: &State, q: &str) -> Vec<Hit> {
-    let found = st.apps.iter().filter_map(|a| {
+    let found = st.apps_shown().filter_map(|a| {
         let s = if q.is_empty() { 0 } else { search::score(q, &a.name)? };
         // Something already open or pinned is more likely to be meant.
         let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
@@ -282,7 +283,7 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     }
     let mut v = results(st, query);
     if !v.is_empty() || search::only(query).0 != Only::All {
-        join(&mut v, previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
+        join(&mut v, previous.iter().filter(|h| matches!(&h.icon, IconRef::File(p) if !st.hides_file(p))).cloned());
         sort(&mut v);
     }
     v
@@ -296,6 +297,27 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn a_hidden_app_is_not_found() {
+        let mut st = state();
+        st.apps[0].target = r"C:\Notes\n.exe".into();
+        st.apps.push(smooth_platform::apps::App { id: crate::tools::RUN_APP.into(), name: "Run".into(), ..Default::default() });
+        let there = |st: &State, q: &str, name: &str| results(st, q).iter().any(|h| h.title == name);
+        assert!(there(&st, "note", "Notepad") && there(&st, "run", "Run") && there(&st, ".exe:n", "n.exe"));
+        let file = |p: &str| file_hit(&smooth_platform::files::Hit { name: "x".into(), path: p.into(), folder: false });
+        let was = [file(r"C:\Menu\notepad.LNK"), file(r"C:\notes\N.exe"), file(r"C:\notepad.txt")];
+        st.cfg.search.hidden = vec!["notepad".into(), crate::tools::RUN_APP.into()];
+        assert!(!there(&st, "note", "Notepad") && there(&st, "no", "Notion"), "only that one");
+        assert!(!there(&st, "app: note", "Notepad") && !there(&st, ".exe:n", "n.exe"));
+        assert!(!there(&st, "run", "Run"), "nor the tool of that name");
+        let files = refresh(&st, "note", &was).iter().filter(|h| matches!(h.icon, IconRef::File(_))).count();
+        assert_eq!(files, 1, "its shortcut and its program are gone, the text is not");
+        assert_eq!(st.apps_shown().count(), 3);
+        st.cfg.restore();
+        assert_eq!(st.cfg.search.hidden.len(), 2);
+        st.cfg.search.hidden.clear();
+        assert!(there(&st, "note", "Notepad") && there(&st, "run", "Run"));
     }
     #[test]
     fn music_is_told_what_to_do() {
