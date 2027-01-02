@@ -20,12 +20,19 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
+/// Where a dropped program is pinned.
+pub enum PinTo {
+    Start,
+    Bar(Option<String>),
+}
 pub enum Msg {
     Key(os::keys::Key),
+    /// Programs that were dropped, and where: in Start, or on the bar before this app. And the files that turned out to be none.
+    Pinned(Vec<smooth_core::tasks::Shortcut>, PinTo, Vec<String>),
     Gesture(smooth_core::gesture::Gesture),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
-    Levels([f32; os::audio::BANDS]),
+    Levels(os::audio::Levels),
     Sound(os::audio::Sound),
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),
@@ -46,7 +53,7 @@ pub enum Msg {
     Autostart(bool),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
-    Stats(os::stats::Stats),
+    Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Top(Vec<os::stats::Process>),
     Release(crate::update::Answer),
     /// The new version is here and works, or what went wrong.
@@ -67,6 +74,8 @@ pub enum Msg {
     Helper(crate::install::Helper),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
+    /// A button of the mouse is held down.
+    Held,
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
     Icon(String, Option<Pixels>),
@@ -96,6 +105,9 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// A file or folder that keys are to open.
     ChosenTarget(String),
+    ChosenTasks(String),
+    /// An app that Windows would not start, and what it says about that.
+    Refused(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -234,6 +246,21 @@ pub struct StatsAsk {
     pub top: bool,
 }
 
+/// Whether the main thread follows a held button, until it is let go.
+pub static FOLLOWED: AtomicBool = AtomicBool::new(false);
+/// Tells when a button of the mouse is held: something may be on its way to the bar. A thread of its own, because one look
+/// costs next to nothing here, and waking the main thread four times a second for it was most of what it did at rest.
+pub fn held(link: &Link) {
+    let link = link.clone();
+    thread("held", move || loop {
+        std::thread::sleep(Duration::from_millis(if os::util::idle_seconds() > 15 { 480 } else { 230 }));
+        let down = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) < 0 };
+        if down && !FOLLOWED.swap(true, SeqCst) {
+            link.send(Msg::Held);
+        }
+    });
+}
+
 /// Measures the computer when asked.
 pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let (tx, rx) = channel::<StatsAsk>();
@@ -245,10 +272,12 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
                 ask = StatsAsk { top: ask.top || next.top, ..next };
             }
             // The list first: a disk that has to wake up can hold up the rest for seconds.
-            if ask.top {
-                link.send(Msg::Top(s.top(6)));
+            let mut top = ask.top.then(|| s.top(6));
+            if let Some(t) = top.take_if(|_| ask.disks) {
+                link.send(Msg::Top(t));
             }
-            link.send(Msg::Stats(s.sample_requested(ask.disks, ask.disk_activity, ask.network)));
+            // Otherwise both at once, or the panel would be painted twice.
+            link.send(Msg::Stats(s.sample_requested(ask.disks, ask.disk_activity, ask.network), top));
         }
     });
     tx
@@ -292,7 +321,7 @@ pub fn keep_icons(ids: Vec<String>) {
                 return;
             }
             if crate::icons::keep(&id) {
-                std::thread::sleep(Duration::from_millis(10));
+                std::thread::sleep(Duration::from_millis(40));
             }
         }
         crate::icons::sweep();
@@ -368,11 +397,29 @@ fn inside(link: &Link, query: String, asked: &content::Query, current: &(dyn Fn(
         link.send(Msg::Inside(query, hits(&found), true));
     }
 }
-pub fn files(link: &Link, query: String) {
+/// The files of our own list that answer, if it is there.
+fn known(only: &smooth_core::search::Only, words: &str, max: usize) -> Option<Vec<names::Found>> {
+    use smooth_core::search::Only;
+    let low: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    if low.is_empty() {
+        return None;
+    }
+    // What is left out afterwards takes no place from the rest.
+    let many = if *only == Only::All { max } else { max * 40 };
+    let mut v = names::find(words, &os::files::home().unwrap_or_default(), many, |n| os::files::answers(n, &low).filter(|_| !matches!(only, Only::Ending(_)) || only.fits(n, false)))?;
+    v.retain(|f| only.fits(&f.path.to_lowercase(), f.folder));
+    v.truncate(max);
+    Some(v)
+}
+/// `everything`: ask that program before the index of Windows, if it runs.
+pub fn files(link: &Link, query: String, everything: bool) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
-        const MAX: usize = 8;
+        // The list can be scrolled.
+        const MAX: usize = 100;
+        /// So many are enough not to ask the index of Windows while somebody is still typing.
+        const ENOUGH: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
         if let Some(asked) = content::parse(&query) {
@@ -385,21 +432,31 @@ pub fn files(link: &Link, query: String) {
             }
             return;
         }
+        let (only, words) = smooth_core::search::only(&query);
+        if only == smooth_core::search::Only::Apps {
+            return;
+        }
+        let words = words.to_string();
         // With the names of all files at hand there is nobody else to ask.
-        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        if let Some(found) = names::find(&query, &os::files::home().unwrap_or_default(), crate::views::start::MANY, |n| os::files::answers(n, &words)) {
+        if let Some(found) = known(&only, &words, MAX) {
             if current() {
                 link.send(Msg::Files(query, found.iter().map(|f| hit(&f.path, f.folder)).collect()));
             }
             return;
         }
+        if let Some(hits) = everything.then(|| os::everything::search(&only, &words, MAX)).flatten() {
+            if current() {
+                link.send(Msg::Files(query, hits));
+            }
+            return;
+        }
         // What is in memory first, then what only the index of Windows knows.
-        let mut hits = os::files::quick(&query, MAX);
+        let mut hits = os::files::quick(&only, &words, MAX);
         if !hits.is_empty() && current() {
             link.send(Msg::Files(query.clone(), hits.clone()));
         }
-        if hits.len() < MAX && current() {
-            for h in os::files::search(&query, MAX).unwrap_or_default() {
+        if hits.len() < ENOUGH && current() {
+            for h in os::files::search(&only, &words, MAX).unwrap_or_default() {
                 if hits.len() < MAX && !hits.iter().any(|x| x.path.eq_ignore_ascii_case(&h.path)) {
                     hits.push(h);
                 }
@@ -408,8 +465,11 @@ pub fn files(link: &Link, query: String) {
                 link.send(Msg::Files(query.clone(), hits.clone()));
             }
         }
+        if (ENOUGH..MAX).contains(&hits.len()) {
+            std::thread::sleep(Duration::from_millis(250));
+        }
         if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
+            let more = os::files::elsewhere(&only, &words, MAX - hits.len());
             if !more.is_empty() && current() {
                 hits.extend(more);
                 link.send(Msg::Files(query, hits));
@@ -552,8 +612,16 @@ pub fn choose_target(link: &Link, folder: bool) {
 pub fn choose_icon(link: &Link, id: String) {
     let link = link.clone();
     thread("icon", move || {
-        if let Some(p) = crate::pick::file() {
+        if let Some(p) = crate::pick::picture() {
             link.send(Msg::ChosenIcon(id, p));
+        }
+    });
+}
+pub fn choose_tasks(link: &Link) {
+    let link = link.clone();
+    thread("tasks", move || {
+        if let Some(p) = crate::pick::program() {
+            link.send(Msg::ChosenTasks(p));
         }
     });
 }

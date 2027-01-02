@@ -346,6 +346,9 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
+pub fn minimized(h: isize) -> bool {
+    unsafe { IsIconic(hwnd(h)).as_bool() }
+}
 pub fn minimize(h: isize) {
     unsafe {
         // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
@@ -534,47 +537,60 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Takes {
+    Yes,
+    No,
+    /// A plain window, which is ours if it has the right title: see `snip` in the shell.
+    Ours,
+    /// The frame of an app from the store. Which one it is only its title says.
+    Framed,
+}
+/// Does this window belong to a tool for screenshots? Asked again and again of the same few windows, and a window keeps its
+/// class and its process, so only the first time costs something.
+fn takes_screenshots(h: isize) -> Takes {
+    const TOOLS: [&str; 9] = ["screenclippinghost.exe", "snippingtool.exe", "capturepicker.exe", "sharex.exe", "greenshot.exe", "lightshot.exe", "flameshot.exe", "pixpin.exe", "snipaste.exe"];
+    const KEPT: usize = 16;
+    thread_local!(static KNOWN: std::cell::RefCell<std::collections::VecDeque<(isize, u32, Takes)>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) });
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd(h), Some(&mut pid)) };
+    if pid == 0 {
+        return Takes::No;
+    }
+    if let Some(is) = KNOWN.with_borrow(|k| k.iter().find(|x| (x.0, x.1) == (h, pid)).map(|x| x.2)) {
+        return is;
+    }
+    let cls = class(hwnd(h)).to_lowercase();
+    let is = if cls.contains("screenclipping") || cls.contains("snipper") || cls.contains("screensketch") {
+        Takes::Yes
+    } else {
+        let path = crate::util::process_path(pid).unwrap_or_default().to_lowercase();
+        match TOOLS.contains(&path.rsplit('\\').next().unwrap_or(&path)) {
+            true => Takes::Yes,
+            false if cls == "static" => Takes::Ours,
+            false if cls == "applicationframewindow" => Takes::Framed,
+            false => Takes::No,
+        }
+    };
+    KNOWN.with_borrow_mut(|k| {
+        k.truncate(KEPT - 1);
+        k.push_front((h, pid, is));
+    });
+    is
+}
+
 /// Is this window part of a screenshot or snipping overlay (which should not dismiss Start/Settings)?
 pub fn is_screenshot_tool(h: isize) -> bool {
-    if h == 0 {
-        return false;
-    }
-    let w = hwnd(h);
-    let cls = class(w).to_lowercase();
-    if cls.contains("screenclipping") || cls.contains("snipper") || cls.contains("screensketch") {
-        return true;
-    }
-    let mut pid = 0u32;
-    unsafe { GetWindowThreadProcessId(w, Some(&mut pid)) };
-    if pid != 0 {
-        let path = crate::util::process_path(pid).unwrap_or_default().to_lowercase();
-        let name = path.rsplit('\\').next().unwrap_or(&path);
-        if matches!(
-            name,
-            "screenclippinghost.exe"
-                | "snippingtool.exe"
-                | "capturepicker.exe"
-                | "sharex.exe"
-                | "greenshot.exe"
-                | "lightshot.exe"
-                | "flameshot.exe"
-                | "pixpin.exe"
-                | "snipaste.exe"
-        ) {
-            return true;
+    h != 0
+        && match takes_screenshots(h) {
+            Takes::Yes => true,
+            Takes::No => false,
+            Takes::Ours => title(h) == "Smooth Screenshot",
+            Takes::Framed => {
+                let t = title(h).to_lowercase();
+                ["snipping", "wycinanie", "wycinek"].iter().any(|w| t.contains(w))
+            }
         }
-    }
-    // Ours: see `snip` in the shell.
-    if cls == "static" && title(h) == "Smooth Screenshot" {
-        return true;
-    }
-    if cls == "applicationframewindow" {
-        let t = title(h).to_lowercase();
-        if t.contains("snipping") || t.contains("wycinanie") || t.contains("wycinek") {
-            return true;
-        }
-    }
-    false
 }
 
 /// True when a screenshot hotkey (PrintScreen or Win+Shift+S) was just triggered or a snipping overlay is foreground.
@@ -659,19 +675,23 @@ pub fn fullscreen(h: isize) -> Option<isize> {
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
-pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> bool {
+pub fn reaches(h: isize, monitor: isize, part: (i32, i32, i32, i32)) -> bool {
+    reach(h, monitor, part).is_some()
+}
+/// The place of what is visible of a window, if it reaches into this part of a monitor.
+pub fn reach(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> Option<(i32, i32, i32, i32)> {
     unsafe {
         let w = hwnd(h);
         // A maximised window hangs a little over the edges, into the next monitor.
         if IsZoomed(w).as_bool() && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize != monitor {
-            return false;
+            return None;
         }
         let mut q = RECT::default();
         // Without the invisible edges that are there to be grabbed.
         if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_err() && GetWindowRect(w, &mut q).is_err() {
-            return false;
+            return None;
         }
-        q.left < r && q.right > l && q.top < b && q.bottom > t
+        (q.left < r && q.right > l && q.top < b && q.bottom > t).then_some((q.left, q.top, q.right, q.bottom))
     }
 }
 fn is_shell_overlay(class: &str, exe: &str) -> bool {
@@ -762,7 +782,9 @@ pub fn hide_bubble(h: isize) {
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
-    /// This window is on its way out of sight.
+    /// A window of a program was opened. Only while `STARTING`.
+    Opened(isize),
+    /// This window went out of sight.
     Minimised(isize),
     /// Another process took the foreground.
     Foreground,
@@ -774,10 +796,30 @@ pub enum Change {
     Bubble(isize),
 }
 
+/// Something was started from the bar, and its window is waited for.
+pub static STARTING: AtomicBool = AtomicBool::new(false);
+/// The same for other threads that listen.
+pub fn is_program(h: isize) -> bool {
+    program(hwnd(h))
+}
+/// The window of a program, and not one of the many small things that programs make of windows.
+fn program(h: HWND) -> bool {
+    unsafe {
+        let (style, more) = (GetWindowLongW(h, GWL_STYLE) as u32, GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        let mut r = RECT::default();
+        let mut cloaked = 0u32;
+        let _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(h, windows::Win32::Graphics::Dwm::DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+        style & WS_CHILD.0 == 0 && more & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0 && cloaked == 0
+            && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && GetWindow(h, GW_OWNER).map_or(true, |o| o.is_invalid())
+            && GetWindowRect(h, &mut r).is_ok() && r.right - r.left >= 280 && r.bottom - r.top >= 160
+    }
+}
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
+/// The same, but only while somebody drags a window: at any other time a program has nothing to tell, and still tells a lot.
+pub static DRAGS: AtomicBool = AtomicBool::new(false);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.
-const MOVES: Duration = Duration::from_millis(50);
+const MOVES: Duration = Duration::from_millis(30);
 
 thread_local! {
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
@@ -829,12 +871,23 @@ pub fn watch(post: Post<Change>) {
         }
         let what = match ev {
             EVENT_SYSTEM_FOREGROUND => {
-                follow(h);
+                follow(h, FOLLOW.load(Relaxed));
                 Change::Foreground
             }
             EVENT_SYSTEM_MINIMIZESTART => Change::Minimised(id(h)),
             // It may be on another screen now, which changes the list.
-            EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            EVENT_SYSTEM_MOVESIZEEND => {
+                if !FOLLOW.load(Relaxed) {
+                    follow(h, false);
+                }
+                Change::List
+            }
+            EVENT_SYSTEM_MOVESIZESTART => {
+                if DRAGS.load(Relaxed) && !FOLLOW.load(Relaxed) {
+                    follow(h, true);
+                }
+                return;
+            }
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
@@ -851,6 +904,9 @@ pub fn watch(post: Post<Change>) {
                         if crate::shell::active() {
                             keep_inside(h);
                         }
+                        if STARTING.load(Relaxed) && program(h) {
+                            tell(Change::Opened(id(h)));
+                        }
                         return;
                     }
                 }
@@ -861,6 +917,10 @@ pub fn watch(post: Post<Change>) {
                 }
                 SHOWN.set(Some(now));
                 Change::Taskbar
+            }
+            EVENT_OBJECT_UNCLOAKED if STARTING.load(Relaxed) && program(h) => {
+                tell(Change::Opened(id(h)));
+                Change::List
             }
             _ => Change::List,
         };
@@ -874,12 +934,12 @@ pub fn watch(post: Post<Change>) {
         });
     }
     /// Places are reported for everything that moves, the pointer included, so listen to one thread only.
-    fn follow(h: HWND) {
+    fn follow(h: HWND, on: bool) {
         unsafe {
             if let Some(old) = FOLLOWED.take() {
                 let _ = UnhookWinEvent(old);
             }
-            if FOLLOW.load(Relaxed) {
+            if on {
                 let thread = GetWindowThreadProcessId(h, None);
                 if thread != 0 {
                     let e = EVENT_OBJECT_LOCATIONCHANGE;
@@ -893,13 +953,13 @@ pub fn watch(post: Post<Change>) {
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
-        follow(GetForegroundWindow());
+        follow(GetForegroundWindow(), FOLLOW.load(Relaxed));
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);

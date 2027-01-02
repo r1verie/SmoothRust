@@ -25,6 +25,10 @@ pub struct Look {
     pub tint: f32,
     /// Corners are square there.
     pub square: bool,
+    /// Letters typed in a folder leave only the names with them. Otherwise they go to the next name that begins with them.
+    pub typing_filters: bool,
+    /// New windows fly out of the bar there.
+    pub flies: bool,
 }
 static ASK: OnceLock<fn() -> Look> = OnceLock::new();
 static LOOK: std::sync::Mutex<Option<Look>> = std::sync::Mutex::new(None);

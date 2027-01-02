@@ -149,8 +149,12 @@ fn hops(kept: &str, now: u64) -> u32 {
 }
 /// With the rights of the user, also when a program with more has asked for Explorer.
 fn open(what: &str) {
-    if !(winrust_common::proc::elevated() && launch::program(what)) {
-        util::open(what);
+    if winrust_common::proc::elevated() && launch::program(what) {
+        return;
+    }
+    match winrust_common::apps::id_of(what) {
+        Some(id) => drop(smooth_platform::apps::launch(id, false)),
+        None => drop(util::open(what)),
     }
 }
 /// The program the user runs, as one of its parts. This one is a copy of it and may be older.

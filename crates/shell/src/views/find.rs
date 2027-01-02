@@ -2,6 +2,7 @@
 //! It finds the same as Start does. There is nothing here until its key is pressed: no window, no timer, no list of its own.
 use crate::state::*;
 use crate::ui::*;
+use super::start::ROWS;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
@@ -12,8 +13,6 @@ const PAD: f32 = 8.0;
 const HEAD: f32 = 24.0;
 const TOP: f32 = 50.0;
 const ROW: f32 = 36.0;
-/// The list grows to this height, then it scrolls. Half a line is cut off, so that it is clear there is more below.
-const MOST: f32 = TOP + 7.5 * ROW + 2.0 * HEAD;
 // Everything stands in two columns: the middle of every picture, the magnifier too, and the left edge of every name.
 const MID: f32 = 30.0;
 const NAME: f32 = 54.0;
@@ -44,10 +43,14 @@ fn group(h: &Hit) -> &'static str {
 /// The results in the order they are shown, by their number: the best one, then the others group by group. The groups come in the
 /// order of their best answers, and nothing moves within one.
 pub fn order(hits: &[Hit]) -> Vec<usize> {
-    let shown = &hits[..hits.len().min(super::start::MANY)];
-    let mut v: Vec<usize> = (0..shown.len()).collect();
-    let first = |i: usize| shown[1..].iter().position(|h| group(h) == group(&shown[i]));
-    v.get_mut(1..).unwrap_or_default().sort_by_key(|i| first(*i));
+    let mut v: Vec<usize> = (0..hits.len()).collect();
+    let mut groups: Vec<&str> = vec![];
+    for h in hits.iter().skip(1) {
+        if !groups.contains(&group(h)) {
+            groups.push(group(h));
+        }
+    }
+    v.get_mut(1..).unwrap_or_default().sort_by_key(|i| groups.iter().position(|g| *g == group(&hits[*i])));
     v
 }
 /// The one above or below; it stops at both ends.
@@ -66,12 +69,6 @@ fn heading(st: &State, order: &[usize], n: usize) -> Option<&'static str> {
     }
 }
 
-/// How tall all of it is.
-fn height(st: &State, order: &[usize]) -> f32 {
-    let heads = (0..order.len()).filter(|n| heading(st, order, *n).is_some()).count() as f32;
-    TOP + (order.len() - 1) as f32 * ROW + heads * HEAD
-}
-
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let k = zoom(ctx);
     let w = (W * k).min(ctx.w - 24.0);
@@ -79,8 +76,18 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         return (w, FIELD * k);
     }
     let order = order(&st.results);
-    let list = if order.is_empty() { 110.0 } else { height(st, &order).min(MOST) };
+    // Half a line more says that there is more below.
+    let list = match order.len() {
+        0 => 110.0,
+        n if n > ROWS => height(st, &order, ROWS) + ROW / 2.0,
+        n => height(st, &order, n),
+    };
     (w, (FIELD + 1.0 + list + PAD) * k)
+}
+/// How high the first `n` lines are, with what stands above them.
+fn height(st: &State, order: &[usize], n: usize) -> f32 {
+    let heads = (0..n).filter(|n| heading(st, order, *n).is_some()).count() as f32;
+    if n == 0 { 0.0 } else { TOP + (n - 1) as f32 * ROW + heads * HEAD }
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -102,16 +109,14 @@ pub fn draw(ui: &mut Ui) {
     if order.is_empty() {
         return ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
     }
-    a.cut_bottom(PAD * k);
-    ui.out.body = Some((a.inset(PAD * k, 0.0), height(st, &order) * k));
+    let more = order.len() > ROWS;
+    if !more {
+        a.cut_bottom(PAD * k);
+    }
+    ui.out.body = Some((a.inset(PAD * k, 0.0), (height(st, &order, order.len()) + if more { PAD } else { 0.0 }) * k));
 }
-
-/// The results, which scroll when there are many.
 pub fn body(ui: &mut Ui) {
     let (st, c, k) = (ui.st, ui.c, zoom(ui.ctx));
-    if !searching(st) {
-        return;
-    }
     let order = order(&st.results);
     let mut a = ui.p.area();
     for (n, i) in order.iter().enumerate() {
@@ -130,6 +135,7 @@ fn row(ui: &mut Ui, r: Rect, i: usize, best: bool, k: f32) {
     let (text, dim) = if on { (c.on_accent, c.on_accent.alpha(0.75)) } else { (c.text, c.dim) };
     let q = r.inset(0.0, 1.0);
     if on {
+        ui.out.chosen = Some(q);
         ui.p.fill(q, 10.0 * k, c.accent);
         // The same colour, so it is not seen: it says what to scroll to.
         ui.out.ring = Some((q, 10.0 * k));
@@ -141,6 +147,9 @@ fn row(ui: &mut Ui, r: Rect, i: usize, best: bool, k: f32) {
         (_, IconRef::File(p)) => Act::Open(What::Menu(Menu::File(p.clone()))),
         _ => Act::None,
     };
+    if !ui.p.sees(q) {
+        return;
+    }
     let side = if best { 32.0 } else { 20.0 } * k;
     let pic = rect(r.x + (MID - PAD) * k - side / 2.0, q.cy() - side / 2.0, side, side);
     match &h.icon {
@@ -197,7 +206,7 @@ mod tests {
         // Many results scroll.
         let few = st.results.clone();
         st.results = (0..200).map(|_| hit("a", "File")).collect();
-        assert_eq!((size(&st, ctx).1, order(&st.results).len()), (FIELD + 1.0 + MOST + PAD, super::super::start::MANY));
+        assert_eq!((size(&st, ctx).1, order(&st.results).len()), (FIELD + 1.0 + TOP + (ROWS as f32 - 0.5) * ROW + 2.0 * HEAD + PAD, 200));
         st.results = few;
         // The same share of the screen on all of them, on its side and with any scaling.
         let part = |w: f32, h: f32| (size(&st, Ctx { w, h, ..ctx }).0 / w.max(h) * 1000.0).round();

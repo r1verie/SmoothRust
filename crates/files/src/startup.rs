@@ -5,7 +5,7 @@ use super::*;
 
 pub(crate) mod start_dir;
 
-const FORWARDED: &str = "--wr-session-child";
+pub(crate) const FORWARDED: &str = "--wr-session-child";
 
 /// Keep ordinary folder windows at the session user's integrity level. A process launched
 /// from an elevated shell may otherwise start chat clients with elevated rights as well.
@@ -47,7 +47,7 @@ pub(super) fn start_target() -> (PathBuf, Option<String>) {
     parse_start_target_with(start_args(), &start_dir::default_start_dir())
 }
 
-fn start_args() -> impl Iterator<Item = String> { winrust_common::launch::args().skip(1).filter(|a| a != FORWARDED) }
+fn start_args() -> impl Iterator<Item = String> { winrust_common::launch::args().skip(1).filter(|a| a != FORWARDED && !split::is_flag(a)) }
 
 /// The path on the command line as it stands: whether it is a file or a folder is not asked, a disk may take long to tell.
 pub(super) fn start_path() -> PathBuf { if ondesk::on() { return ondesk::dir(); } parse_start_path_with(start_args(), &start_dir::loading_start_dir()).0 }

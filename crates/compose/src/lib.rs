@@ -1,6 +1,7 @@
 //! The drawing side of the shell. Containers live in the system compositor, which animates
 //! them on its own; what is inside them is painted with Direct2D only when it changes.
 pub mod effect;
+pub mod genie;
 pub mod gfx;
 pub mod glass;
 pub mod painter;
@@ -9,6 +10,6 @@ pub mod play;
 pub mod thumbs;
 
 pub use gfx::{Gfx, Layer};
-pub use glass::{Backdrop, Glass, GlassStyle, Shape};
+pub use glass::{Backdrop, Glass, GlassStyle, Shape, Under};
 pub use painter::{Align, Bitmap, Painter, TextStyle};
 pub use thumbs::{Coming, Path, Thumbs};

@@ -222,6 +222,10 @@ pub(super) unsafe fn layout_wpe_wall(h: HWND, list: HWND) {
 /// over Wallpaper Engine do nothing (#1306). Forward menu requests to the real desktop window so desk::context_menu runs.
 pub unsafe extern "system" fn defview_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
+        WM_COMMAND if wp & 0xFFFF == super::under::TOGGLE_ICONS => {
+            set_icons_hidden(!icons_hidden());
+            return 0;
+        }
         WM_ERASEBKGND => return 1,
         WM_SETCURSOR => {
             if (lp & 0xffff) as u32 == HTCLIENT {

@@ -178,8 +178,7 @@ pub(crate) unsafe fn step_nav_anim(h: HWND) {
         NAV_W_VIS.set(cur + diff * alpha);
         winrust_common::frames::next(h, 5);
     }
-    let mut pr: RECT = std::mem::zeroed();
-    GetClientRect(GetParent(h), &mut pr);
+    let pr = crate::split::client(GetParent(h));
     layout_nav_and_list(pr.right, pr.bottom);
 }
 
@@ -209,8 +208,7 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             if let Some((start_x, start_w)) = NAV_DRAG.get() {
                 let mut pt: POINT = std::mem::zeroed();
                 GetCursorPos(&mut pt);
-                let mut pr: RECT = std::mem::zeroed();
-                GetClientRect(GetParent(h), &mut pr);
+                let pr = crate::split::client(GetParent(h));
                 let new_w = ((start_w + (pt.x - start_x)) as f32 / SCALE.get().max(0.01)).round() as i32;
                 let clamped = clamp_nav_w(new_w, pr.right, SCALE.get());
                 if NAV_W_CUR.replace(clamped) != clamped && !NAV_ANIM_ON.replace(true) {

@@ -33,6 +33,22 @@ impl TextBox {
         let n = text.chars().count();
         Self { text: text.into(), caret: n, anchor: n, preedit: None }
     }
+    /// Select the word at a position, as a double click does: letters and digits, or else whatever stands there together.
+    pub fn select_word(&mut self, at: usize) {
+        let c: Vec<char> = self.text.chars().collect();
+        let kind = |c: char| if c.is_alphanumeric() || c == '_' { 0 } else if c.is_whitespace() { 1 } else { 2 };
+        // At the end of a word, or of the text, that word is meant.
+        let Some(mut a) = (if at > 0 && c.get(at).is_none_or(|c| kind(*c) == 1) { Some(at.min(c.len()) - 1) } else { (at < c.len()).then_some(at) }) else { return };
+        let (k, mut b) = (kind(c[a]), a + 1);
+        while a > 0 && kind(c[a - 1]) == k {
+            a -= 1;
+        }
+        while b < c.len() && kind(c[b]) == k {
+            b += 1;
+        }
+        self.preedit = None;
+        (self.anchor, self.caret) = (a, b);
+    }
     pub fn len(&self) -> usize {
         self.text.chars().count()
     }
@@ -186,6 +202,17 @@ impl TextBox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_double_click_selects_a_word() {
+        let mut t = TextBox::new("ala ma_kota, tak");
+        for (at, word) in [(0, "ala"), (3, "ala"), (5, "ma_kota"), (11, ","), (16, "tak"), (14, "tak"), (12, ",")] {
+            t.select_word(at);
+            assert_eq!(t.selected(), word, "{at}");
+        }
+        let mut e = TextBox::default();
+        e.select_word(0);
+        assert_eq!(e.selection(), (0, 0));
+    }
     #[test]
     fn typing_and_deleting_polish() {
         let mut t = TextBox::default();

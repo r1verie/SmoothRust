@@ -6,7 +6,7 @@ use std::{cell::RefCell, mem::size_of};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM},
     UI::{
-        Input::Touch::{CloseGestureInfoHandle, GESTURECONFIG, GESTUREINFO, GID_PAN, GetGestureInfo, HGESTUREINFO, SetGestureConfig},
+        Input::Touch::{CloseGestureInfoHandle, GESTURECONFIG, GESTUREINFO, GESTURENOTIFYSTRUCT, GID_PAN, GetGestureInfo, HGESTUREINFO, SetGestureConfig},
         WindowsAndMessaging::{GF_BEGIN, GF_END},
     },
 };
@@ -93,6 +93,26 @@ pub unsafe fn allow_vertical_pan(hwnd: HWND) {
     unsafe {
         SetGestureConfig(hwnd, 0, 1, &cfg, size_of::<GESTURECONFIG>() as u32);
     }
+}
+
+/// The opposite: a finger on `hwnd` drags like a mouse, in every direction. For places where there is nothing to pan.
+///
+/// # Safety
+/// `hwnd` must be a valid window handle owned by the calling thread.
+pub unsafe fn refuse_pan(hwnd: HWND) {
+    let cfg = GESTURECONFIG { dwID: GID_PAN, dwWant: 0, dwBlock: GC_PAN };
+    unsafe {
+        SetGestureConfig(hwnd, 0, 1, &cfg, size_of::<GESTURECONFIG>() as u32);
+    }
+}
+
+/// Where on the screen the fingers were put down.
+///
+/// # Safety
+/// `lp` must be the `LPARAM` of a `WM_GESTURENOTIFY` message that is being handled.
+pub unsafe fn began_at(lp: LPARAM) -> Option<(i32, i32)> {
+    let n = unsafe { (lp as *const GESTURENOTIFYSTRUCT).as_ref()? };
+    Some((i32::from(n.ptsLocation.x), i32::from(n.ptsLocation.y)))
 }
 
 unsafe fn read_pan(lp: LPARAM) -> Option<(i32, u32)> {

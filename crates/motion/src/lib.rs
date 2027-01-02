@@ -175,6 +175,17 @@ impl Motion {
     pub fn panel(&self) -> Option<Spring> {
         self.spring(15.0, 0.78)
     }
+    /// The panel of one thing in the bar, out of that and back into it. It is looked at often and only for a moment.
+    pub fn tile(&self) -> Option<Spring> {
+        self.spring(if self.style == Style::Calm { 24.0 } else { 31.0 }, 0.88)
+    }
+    pub fn tile_back(&self) -> Option<Spring> {
+        self.spring(if self.style == Style::Calm { 26.0 } else { 37.0 }, 1.0)
+    }
+    /// How long what is on it takes to appear, and half of the way back.
+    pub fn tile_time(&self) -> Duration {
+        self.time(if self.style == Style::Calm { 90.0 } else { 60.0 })
+    }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)

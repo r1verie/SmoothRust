@@ -41,6 +41,8 @@ pub enum Key {
     Mute,
     /// Win+E.
     Files,
+    /// Keys were let go that change the keyboard layout in Windows.
+    Layout,
     /// Ctrl+Shift+Esc.
     Tasks,
     /// A right click on the desktop, at this point of the screen.
@@ -62,12 +64,18 @@ pub enum Key {
     Own(u32),
     /// Pressed while a shortcut is being chosen; 0 for Esc.
     Recorded(u32),
+    /// The keys that were pressed while `CHORDING`: the last one, with those of `CTRL`, `ALT`, `SHIFT` and `WIN` that were held.
+    Chord(u16),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
 pub static SMOOTH_SNIP: AtomicBool = AtomicBool::new(false);
+/// Win+Space is for us: the window of Windows that answers it belongs to Explorer, which is not there in Permanent mode.
+pub static LAYOUTS: AtomicBool = AtomicBool::new(false);
+/// Tell when keys were pressed that change the keyboard layout in Windows.
+pub static LAYOUT_SHOWN: AtomicBool = AtomicBool::new(false);
 /// A picture of the screen has just been taken: what comes to the clipboard now is one.
 pub fn mark_snip() {
     SNIP.store(unsafe { GetTickCount64() }, Relaxed);
@@ -78,6 +86,36 @@ pub fn snip_over() { SNIP_OVER.store(unsafe { GetTickCount64() }, Relaxed); }
 /// Keys for a screenshot were pressed a moment ago, and what takes it may still have to come.
 pub fn snip_coming() -> bool {
     SNIP_OVER.load(Relaxed) < SNIP.load(Relaxed) && since_snip_ms().is_some_and(|ms| ms < 3000)
+}
+pub const CTRL: u16 = 0x100;
+pub const ALT: u16 = 0x200;
+pub const SHIFT: u16 = 0x400;
+pub const WIN_KEY: u16 = 0x800;
+/// Keys of the user's own for the quick search, the settings, what was copied and a screenshot, as in `Key::Chord`; 0 for none.
+pub static CHORDS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+const OF_CHORDS: [Key; 4] = [Key::Find, Key::Settings, Key::Clips, Key::Native(VK_S.0, true)];
+/// The next keys are not a wish but a new shortcut.
+pub static CHORDING: AtomicBool = AtomicBool::new(false);
+/// Whether these keys can be one: a letter alone could not be typed any more.
+pub fn fits(chord: u16) -> bool {
+    chord & (CTRL | ALT | WIN_KEY) != 0 || (VK_F1.0..=VK_F24.0).contains(&(chord & 0xff))
+}
+/// As it is written on the keys.
+pub fn chord_name(chord: u16) -> String {
+    let held = [(WIN_KEY, "Win"), (CTRL, "Ctrl"), (ALT, "Alt"), (SHIFT, "Shift")].into_iter().filter(|k| chord & k.0 != 0).map(|k| k.1.to_string());
+    let vk = chord & 0xff;
+    let key = match VIRTUAL_KEY(vk) {
+        VIRTUAL_KEY(0x30..=0x39 | 0x41..=0x5A) => char::from(vk as u8).to_string(),
+        k if (VK_F1.0..=VK_F24.0).contains(&k.0) => format!("F{}", k.0 - VK_F1.0 + 1),
+        VK_SPACE => "Space".into(),
+        _ => unsafe {
+            let mut b = [0u16; 32];
+            let more = matches!(VIRTUAL_KEY(vk), VK_INSERT | VK_DELETE | VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) as i32;
+            let n = GetKeyNameTextW((MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as i32) << 16 | more << 24, &mut b).max(0);
+            String::from_utf16_lossy(&b[..n as usize])
+        },
+    };
+    held.chain([key]).collect::<Vec<_>>().join("+")
 }
 pub static SETTINGS_KEY: AtomicU32 = AtomicU32::new(0);
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
@@ -355,6 +393,16 @@ impl Machine {
             };
             return Verdict { swallow: true, mask: self.win && down && !was, key: (down && !was).then_some(key) };
         }
+        let held = [(self.ctrl_down(), CTRL), (self.alt, ALT), (self.shift, SHIFT), (self.win, WIN_KEY)].iter().filter(|h| h.0).fold(vk & 0xff, |a, h| a | h.1);
+        let own = if CHORDING.load(Relaxed) {
+            Some(Key::Chord(held))
+        } else {
+            CHORDS.iter().zip(OF_CHORDS).find(|(c, _)| !on.switching && c.load(Relaxed) == held as u32).map(|c| if c.1 == Key::Native(VK_S.0, true) && on.snipper { Key::Snip } else { c.1 })
+        };
+        if let Some(k) = own {
+            (self.kept, self.alt_kept) = (self.kept || self.win, self.alt_kept || self.alt);
+            return Verdict { swallow: true, mask: self.win && down && !was, key: (down && !was).then_some(k) };
+        }
         if on.volume && !self.win {
             let k = match v {
                 VK_VOLUME_UP => Some(Key::VolumeUp),
@@ -397,6 +445,7 @@ impl Machine {
             if !self.alt && !ctrl {
                 let k = match vk {
                     0x49 if SETTINGS_KEY.load(Relaxed) == 1 + self.shift as u32 => Some(Key::Settings),
+                    0x20 if LAYOUTS.load(Relaxed) => Some(Key::Native(vk, self.shift)),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     0x45 if on.files && !self.shift => Some(Key::Files),
                     0x52 if on.recorder && self.shift => Some(Key::Record),
@@ -434,7 +483,9 @@ impl Machine {
 
 /// The shortcuts of Windows that the shell can carry out by itself.
 fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
-    if shift {
+    if v == VK_SPACE {
+        true
+    } else if shift {
         v == VK_S
     } else {
         matches!(v, VK_D | VK_E | VK_G | VK_I | VK_L | VK_M | VK_P | VK_R | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT)
@@ -524,6 +575,11 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             p(Key::SwitchDone);
                         }
                     }
+                    if !down && LAYOUT_SHOWN.load(Relaxed) && matches!(v, VK_LSHIFT | VK_RSHIFT | VK_LMENU | VK_RMENU | VK_LCONTROL | VK_RCONTROL) && held(VK_SHIFT) && (held(VK_MENU) || held(VK_CONTROL)) {
+                        if let Some(p) = post.as_ref() {
+                            p(Key::Layout);
+                        }
+                    }
                     let v = m.step(k.vkCode as u16, down, &on, k.time, injected);
                     if v.key == Some(Key::Native(VK_S.0, true)) {
                         SNIP.store(GetTickCount64(), Relaxed);
@@ -563,7 +619,7 @@ fn window(h: isize) -> HWND {
 fn share(on: bool) {
     let h = HOST.load(Relaxed);
     if h != 0 {
-        let bits: usize = if on { ((SETTINGS_KEY.load(Relaxed) as usize & 3) << 11) | [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &RECORDER, &SMOOTH_SNIP].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum::<usize>() } else { 0usize };
+        let bits: usize = if on { ((SETTINGS_KEY.load(Relaxed) as usize & 3) << 11) | [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &RECORDER, &SMOOTH_SNIP].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum::<usize>() | CHORDS.iter().enumerate().map(|(i, c)| ((c.load(Relaxed) as u64 & 0xfff) << (13 + 12 * i)) as usize).sum::<usize>() | (LAYOUTS.load(Relaxed) as usize) << 61 } else { 0usize };
         unsafe {
             let _ = SetPropW(window(h), NOTE, Some(HANDLE(bits as _)));
             for (o, name) in OWN.iter().zip(own_notes()) {
@@ -599,6 +655,8 @@ fn ours_to_answer() -> bool {
         if high {
             let bits = GetPropW(window(host), NOTE).0 as usize;
             SETTINGS_KEY.store(((bits >> 11) & 3) as u32, Relaxed);
+            LAYOUTS.store(bits >> 61 & 1 != 0, Relaxed);
+            CHORDS.iter().enumerate().for_each(|(i, c)| c.store((bits as u64 >> (13 + 12 * i) & 0xfff) as u32, Relaxed));
             for (i, b) in [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &RECORDER, &SMOOTH_SNIP].iter().enumerate() {
                 b.store(bits >> i & 1 != 0, Relaxed);
             }
@@ -649,6 +707,8 @@ impl Key {
             Key::Notifications => (13, 0),
             Key::Sound => (14, 0),
             Key::DeskNear | Key::DeskMenu(..) | Key::DeskKey | Key::DeskPaste | Key::DeskLook(_) | Key::DeskDismiss => (0, 0), // the desktop is no program with more rights
+            Key::Chord(_) => (0, 0), // asked for in our own window
+            Key::Layout => (0, 0), // the bar looks again by itself
             Key::Files => (16, 0),
             Key::Tasks => (17, 0),
             Key::Find => (18, 0),
@@ -920,6 +980,35 @@ mod tests {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
     const LWIN: u16 = VK_LWIN.0;
+    #[test]
+    fn shortcuts_of_ones_own() {
+        let c = CTRL | super::ALT | VK_F9.0;
+        assert_eq!((chord_name(c).as_str(), chord_name(WIN_KEY | SHIFT | 0x4B).as_str()), ("Ctrl+Alt+F9", "Win+Shift+K"));
+        assert!(fits(c) && fits(VK_F9.0) && !fits(0x4B) && !fits(SHIFT | 0x4B));
+        CHORDS[1].store(c as u32, Relaxed);
+        let (ctrl, alt, f9) = (VK_LCONTROL.0, VK_LMENU.0, VK_F9.0);
+        let v = run(&mut Machine::default(), &ALL, &[(f9, true), (f9, false), (ctrl, true), (alt, true), (f9, true), (f9, true), (f9, false), (alt, false), (ctrl, false)]);
+        assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::Settings], "once, and only with both held");
+        assert!(!v[0].swallow && v[4].swallow && v[5].swallow);
+        CHORDS[1].store(0, Relaxed);
+        // One for screenshots does what Win+Shift+S does.
+        CHORDS[3].store(c as u32, Relaxed);
+        let v = run(&mut Machine::default(), &ALL, &[(ctrl, true), (alt, true), (f9, true), (f9, false), (alt, false), (ctrl, false)]);
+        assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::Native(VK_S.0, true)]);
+        CHORDS[3].store(0, Relaxed);
+    }
+    #[test]
+    fn win_and_space_goes_through_the_keyboard_layouts() {
+        LAYOUTS.store(true, Relaxed);
+        let space = VK_SPACE.0;
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (space, true), (space, false), (space, true), (space, false), (LWIN, false)]);
+        assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::Native(space, false); 2], "one for each press, and Start stays closed");
+        assert!(v[1].swallow && v[2].swallow && v[5].mask);
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (space, true)]);
+        assert_eq!(v[2].key, Some(Key::Native(space, true)));
+        assert!(native(VK_SPACE, false) && native(VK_SPACE, true));
+        LAYOUTS.store(false, Relaxed);
+    }
     #[test]
     fn touchpad_taps_and_directional_swipes() {
         let mut m = Machine::default();

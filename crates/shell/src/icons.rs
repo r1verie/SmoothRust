@@ -68,13 +68,19 @@ fn app(key: &str) -> Option<Pixels> {
     Some(p)
 }
 
-/// Icons that were loaded before. An app may get another one with an update, hence only for some days.
+/// Icons that were loaded before. A program that was replaced by another version is asked again at once; of apps
+/// without a file of their own nobody can tell, hence only for some days.
 const DAYS: u64 = 7;
 fn folder() -> PathBuf {
     data_dir().join("icons")
 }
 fn kept(key: &str, size: i32) -> PathBuf {
-    let sum = key.to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let mix = |h: u64, b: u8| (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+    let mut sum = key.to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, mix);
+    if let Some(m) = Path::new(key).is_absolute().then(|| std::fs::metadata(key).ok()).flatten().filter(|m| m.is_file()) {
+        let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+        sum = at.to_le_bytes().into_iter().chain(m.len().to_le_bytes()).fold(sum, mix);
+    }
     folder().join(format!("{sum:016x}-{size}"))
 }
 fn age(file: &Path) -> Option<u64> {
@@ -112,6 +118,18 @@ pub fn sweep() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_program_that_was_replaced_gets_its_new_icon() {
+        let f = std::env::temp_dir().join(format!("smooth-icon-{}.exe", std::process::id()));
+        let key = f.to_string_lossy().into_owned();
+        std::fs::write(&f, b"one").unwrap();
+        let old = kept(&key, 64);
+        assert!(old == kept(&key.to_uppercase(), 64));
+        std::fs::write(&f, b"another").unwrap();
+        assert!(old != kept(&key, 64));
+        std::fs::remove_file(&f).unwrap();
+        assert!(kept("Some.App_id!App", 64) == kept("some.app_id!app", 64));
+    }
     #[test]
     fn a_kept_icon_is_the_same() {
         let p = Pixels { w: 2, h: 1, bgra: vec![1, 2, 3, 4, 5, 6, 7, 8] };

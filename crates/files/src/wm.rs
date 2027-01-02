@@ -53,6 +53,7 @@ pub(crate) const WM_DROP_TRANSFER: u32 = WM_APP + 55; // OLE IDropTarget::Drop -
 
 pub(crate) const WM_SIZE_OPTIONS: u32 = WM_APP + 57; // another Explorer window changed the size cache settings
 pub(crate) const WM_DRIVES: u32 = WM_APP + 59; // the drives were read: wp = Box<ui::News>
+pub(crate) const WM_HALF: u32 = WM_APP + 60; // between a window and the half in it, see split.rs
 pub(crate) const WM_SIZE_RESULTS: u32 = WM_APP + 58; // a batch of folder sizes is ready for this generation
 
 /// Typed handle for a `WM_APP` message whose `WPARAM` carries an owned `Box<T>`.

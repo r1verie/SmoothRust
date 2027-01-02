@@ -4,6 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
+use smooth_core::bar_clock::Section;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{BatteryLook, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
@@ -115,15 +116,11 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon_mid(glyph, r, size, col));
     }
-    /// The weather is a letter too, but hangs below the line of the others.
+    /// The weather. What is seen of it stands as high as the figures beside it.
     fn sky(&mut self, glyph: &str) {
         const SIZE: f32 = 13.0;
-        if self.down {
-            let col = self.c.text;
-            return self.add(17.0, |ui, r| ui.center(glyph, r, SIZE, 400, col));
-        }
-        let (w, col) = (self.sh.measure(glyph, SIZE, 400, None).0.ceil() + 1.0, self.c.text);
-        self.add(w, |ui, r| ui.text(glyph, on_line(r, SIZE).offset(0.0, -1.0), SIZE, 400, col));
+        let w = if self.down { 17.0 } else { self.sh.measure(glyph, SIZE, 400, None).0.ceil() + 1.0 };
+        self.add(w, |ui, r| ui.p.sign(glyph, r, SIZE));
     }
 }
 
@@ -138,23 +135,27 @@ fn on_line(r: Rect, size: f32) -> Rect {
     r.offset(0.0, HALF * size.max(TEXT) - FOOT * size)
 }
 
+fn clock_style(st: &State, section: Section) -> (u16, Color) {
+    match section {
+        Section::Date if !st.cfg.general.uniform_clock_style => (400, st.pal.dim),
+        _ => (600, st.pal.text),
+    }
+}
+
 /// Measure and draw the same styled sections on the bar and in the live settings preview.
 pub(super) fn custom_clock(st: &State, sh: &Shared, ui: Option<&Ui>, format: &str, mut area: Rect) -> f32 {
-    use smooth_core::bar_clock::{display, sections, Section};
+    use smooth_core::bar_clock::{display, sections};
     let start = area.x;
     for (kind, pattern) in sections(format) {
         if area.w <= 0.0 {
             break;
         }
-        let (size, weight, color) = match kind {
-            Section::Date => (TEXT, 400, st.pal.dim),
-            Section::Time => (TEXT, 600, st.pal.text),
-        };
+        let (weight, color) = clock_style(st, kind);
         // Reserve two digits even for unpadded seconds. Measure trailing separators too.
         let sample = display(st.now - st.now.rem_euclid(60) + 58, st.h24(), false, pattern);
-        let r = area.cut_left(sh.measure(&sample, size, weight, None).0.ceil() + 1.0);
+        let r = area.cut_left(sh.measure(&sample, TEXT, weight, None).0.ceil() + 1.0);
         if let Some(ui) = ui {
-            ui.text(&st.bar_clock(pattern), on_line(r, size), size, weight, color);
+            ui.text(&st.bar_clock(pattern), on_line(r, TEXT), TEXT, weight, color);
         }
     }
     area.x - start
@@ -418,9 +419,20 @@ fn room_for_tray(st: &State, ctx: Ctx) -> (Vec<usize>, usize) {
             (icon.image.is_some() && !icon.of_windows() && !pinned.contains(&i)).then_some(i)
         }));
     }
+    st.sort_tray(&mut pins);
     let slots = ((st.cfg.bar.edge.turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2);
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
     (pins, visible)
+}
+/// All icons in the order they are shown in: on the bar, then in the list.
+pub fn tray_line(st: &State, ctx: Ctx) -> Vec<String> {
+    let mut all = room_for_tray(st, ctx).0;
+    all.extend(super::quick::background(st, ctx));
+    let mut keys: Vec<String> = vec![];
+    for k in all.into_iter().map(|i| st.tray_key(i)) {
+        if !keys.contains(&k) { keys.push(k) }
+    }
+    keys
 }
 /// The icons that are to be seen on the bar itself.
 pub(super) fn tray_on_bar(st: &State, ctx: Ctx) -> Vec<usize> {
@@ -491,6 +503,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&if f.down && !says.starts_with('-') { format!("\u{2009}{says}") } else { says }, TEXT, 600, c.text);
                 });
             }
+            if let Some(l) = &st.layout {
+                chunk(f, tr("Keyboard layout"), l.name.clone(), Act::NextLayout, &mut |f| f.text(&l.code, if f.down { 11.0 } else { TEXT }, 600, c.text));
+            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
@@ -518,10 +533,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let detail = if custom { time.clone() } else { smooth_core::i18n::long_date(day) + ", " + &time };
             chunk(f, tr("Home"), detail, Act::Toggle(What::Home), &mut |f| {
                 if f.down {
-                    return lines(f, &st.bar_clock(""), &[weekday_short(day.weekday()), &day.d.to_string()]);
+                    return lines(f, st, &st.bar_clock(""), &[weekday_short(day.weekday()), &day.d.to_string()]);
                 }
                 if !custom {
-                    f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), TEXT, 400, c.dim);
+                    let (weight, color) = clock_style(st, Section::Date);
+                    f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), TEXT, weight, color);
                     f.gap(7.0);
                     // All figures are equally wide, so it only ever moves with the hour. Room for a second figure
                     // of the hour would be a hole on the right for most of the day.
@@ -586,12 +602,30 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Network => {
-            for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
-                f.text(&glyph.to_string(), TEXT, 600, c.accent);
-                f.gap(4.0);
-                f.sized(&speed(v), "88.8 MB/s", TEXT, 400, c.text);
-                f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
-            }
+            // One above the other, each in the colour of its line.
+            let ways = [('↓', st.stats.down, c.accent), ('↑', st.stats.up, c.good)];
+            const SIZE: f32 = 12.0;
+            let w = ways.iter().map(|w| f.wide(&speed(w.1), SIZE, 600)).fold(f.wide("88.8 MB/s", SIZE, 600), f32::max).ceil() + 1.0;
+            f.add(14.0 + w, |ui, r| {
+                for (i, (glyph, v, col)) in ways.iter().enumerate() {
+                    let row = rect(r.x, r.cy() - 15.0 + 15.0 * i as f32, r.w, 15.0);
+                    ui.text(&glyph.to_string(), rect(row.x, row.y, 12.0, row.h), SIZE, 600, *col);
+                    ui.text(&speed(*v), rect(row.x + 14.0, row.y, row.w - 14.0, row.h), SIZE, 600, c.text);
+                }
+            });
+            f.gap(6.0);
+            f.add(64.0, |ui, r| {
+                const LAST: usize = 30;
+                let last: Vec<(f32, f32)> = st.traffic.iter().skip(st.traffic.len().saturating_sub(LAST)).map(|t| (t.0, t.1)).collect();
+                let peak = last.iter().flat_map(|t| [t.0, t.1]).fold(8.0 * 1024.0, f32::max);
+                let a = rect(r.x, r.cy() - 11.0, r.w, 22.0);
+                // What is sent lies on top, or it would be lost behind the rest.
+                for down in [true, false] {
+                    let mut h = vec![0.0; LAST - last.len()];
+                    h.extend(last.iter().map(|t| if down { t.0 } else { t.1 } / peak));
+                    ui.p.chart(a, &h, 1.6, if down { c.accent } else { c.good }, true);
+                }
+            });
         }
         Island::Gpu => {
             let light = gpu_color(st, &c);
@@ -743,7 +777,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
             let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
             s.alt = Act::Open(What::Menu(Menu::Power));
-            s.glow = None;
+            s.glow = s.glow.filter(|_| st.cfg.bar.app_glow);
             s.pic = Some(START.into());
         });
     };
@@ -759,7 +793,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
             let s = ui.spot(cell(r, edge, 38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.glow = None;
+            s.glow = s.glow.filter(|_| st.cfg.bar.app_glow);
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
@@ -963,6 +997,10 @@ fn pill(f: &mut Flow, st: &State) {
                 let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
                 ui.icon_button(r, gl, l, Act::TimerPause);
             });
+            f.gap(4.0);
+            f.add(30.0, |ui, r| {
+                ui.icon_button(r.center(30.0, 30.0), g::CLOSE, tr("End"), Act::TimerStop);
+            });
             f.gap(8.0);
         }
         Pill::Record => {
@@ -1060,14 +1098,27 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Volume => {
-            let v = st.brightness_hint.unwrap_or(if st.sound.muted { 0.0 } else { st.sound.volume });
+            // The wheel or Ctrl+click on an app's button shows that app's own volume for a moment, instead of the master's.
+            let louder = st.louder.as_ref().filter(|_| st.brightness_hint.is_none());
+            let v = if let Some(hint) = st.brightness_hint {
+                hint
+            } else if let Some((_, volume, muted)) = louder {
+                if *muted { 0.0 } else { *volume }
+            } else if st.sound.muted {
+                0.0
+            } else {
+                st.sound.volume
+            };
             // The keys go in steps of ten; the line glides from one to the next.
             let long = if st.brightness_hint.is_some() { st.brightness_shown } else { v };
             f.gap(16.0);
-            f.icon(if st.brightness_hint.is_some() { g::SUN } else { volume_glyph(st) }, 16.0, c.text);
+            match louder {
+                Some((id, _, _)) => f.add(18.0, |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(18.0, 18.0))),
+                None => f.icon(if st.brightness_hint.is_some() { g::SUN } else { volume_glyph(st) }, 16.0, c.text),
+            };
             f.gap(12.0);
             f.add(130.0, |ui, r| {
-                if st.brightness_hint.is_none() {
+                if st.brightness_hint.is_none() && louder.is_none() {
                     let hit = r.center(r.w, 26.0);
                     let spot = ui.spot(hit, tr("Volume"), 8.0, Act::Slide(Slide::Volume));
                     spot.glow = None;
@@ -1079,7 +1130,11 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.p.fill(rect(b.x, b.y, (b.w * long).max(if long > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
             });
             f.gap(12.0);
-            f.sized(&percent(v), "100%", TEXT, 600, c.text);
+            if let Some((_, _, true)) = louder {
+                f.sized(&tr("Muted").to_string(), "100%", TEXT, 600, c.text);
+            } else {
+                f.sized(&percent(v), "100%", TEXT, 600, c.text);
+            }
             f.gap(16.0);
         }
         Pill::Next(start, title) => {
@@ -1161,15 +1216,31 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
         }
         Pill::Volume => {
             let bright = st.brightness_hint;
-            let v = bright.unwrap_or(if st.sound.muted { 0.0 } else { st.sound.volume });
+            let louder = st.louder.as_ref().filter(|_| bright.is_none());
+            let v = if let Some(hint) = bright {
+                hint
+            } else if let Some((_, volume, muted)) = louder {
+                if *muted { 0.0 } else { *volume }
+            } else if st.sound.muted {
+                0.0
+            } else {
+                st.sound.volume
+            };
             let full = if bright.is_some() { st.brightness_shown } else { v };
             f.gap(9.0);
             f.add(30.0, |ui, r| {
                 ui.p.ring(r.cx(), r.cy(), 13.5, 2.8, full, c.accent, c.track);
-                ui.p.icon_mid(if bright.is_some() { g::SUN } else { volume_glyph(st) }, r, 13.0, c.text);
+                match louder {
+                    Some((id, _, _)) => ui.picture(&IconRef::App(id.clone()), r.center(22.0, 22.0)),
+                    None => ui.p.icon_mid(if bright.is_some() { g::SUN } else { volume_glyph(st) }, r, 13.0, c.text),
+                }
             });
             f.gap(2.0);
-            f.sized(&percent(v), "100%", 12.5, 600, c.text);
+            if let Some((_, _, true)) = louder {
+                f.sized(&tr("Muted").to_string(), "100%", 12.5, 600, c.text);
+            } else {
+                f.sized(&percent(v), "100%", 12.5, 600, c.text);
+            }
             f.gap(9.0);
         }
         Pill::Shot => {
@@ -1195,7 +1266,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
     }
 }
 /// The clock of an upright bar: the hours close above the minutes, large and always with two figures, and then the rest.
-fn lines(f: &mut Flow, time: &str, date: &[&str]) {
+fn lines(f: &mut Flow, st: &State, time: &str, date: &[&str]) {
     let c = f.c;
     let (figures, rest) = clock_lines(time);
     for n in &figures {
@@ -1205,8 +1276,9 @@ fn lines(f: &mut Flow, time: &str, date: &[&str]) {
         f.text(part, 11.0, 400, c.dim);
     }
     f.gap(4.0);
+    let (weight, color) = clock_style(st, Section::Date);
     for part in date {
-        f.text(part, 11.5, 400, c.dim);
+        f.text(part, 11.5, weight, color);
     }
 }
 
@@ -1263,6 +1335,22 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn date_can_match_the_time_in_either_theme() {
+        use super::*;
+        for dark in [true, false] {
+            let look = smooth_platform::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None };
+            let mut st = State::new(Default::default(), look);
+            st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+            let time = clock_style(&st, Section::Time);
+            assert_eq!(time, (600, st.pal.text));
+            assert_eq!(clock_style(&st, Section::Date), (400, st.pal.dim));
+            st.cfg.general.uniform_clock_style = true;
+            assert_eq!(clock_style(&st, Section::Date), time);
+            assert_eq!(clock_style(&st, Section::Time), time);
+        }
     }
 
     #[test]

@@ -38,6 +38,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         st.cfg.general.show_seconds = has("seconds");
+        st.cfg.general.uniform_clock_style = has("uniform-clock");
         if let Some(format) = val("clock") {
             st.cfg.general.clock_format = smooth_core::bar_clock::pattern(format).into();
             st.drafts.insert(Field::ClockFormat, TextBox::new(&st.cfg.general.clock_format));
@@ -48,8 +49,19 @@ pub fn run(args: &[String]) -> Result<()> {
         if let Some(t) = val("find") {
             st.drafts.insert(Field::Find, TextBox::new(t));
         }
+        if has("network") {
+            st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github));
+            st.cfg.bar.order.insert(0, Island::Network);
+        }
         st.cfg.bar.locked = has("locked");
         st.cfg.bar.same_height = has("even");
+        if let Some(playback) = val("playback") {
+            st.cfg.bar.pill_only_playing = true;
+            st.code = None;
+            if let Some(track) = &mut st.track {
+                track.playing = playback == "playing";
+            }
+        }
         if let Some(e) = [("left", Edge::Left), ("right", Edge::Right), ("top", Edge::Top)].iter().find(|e| has(e.0)) {
             st.cfg.bar.edge = e.1;
         }
@@ -698,6 +710,7 @@ pub(crate) fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> Sta
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
+        stepped: None,
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery, audio: true };

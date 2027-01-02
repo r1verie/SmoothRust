@@ -2,7 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::Post;
 use std::sync::mpsc::{channel, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
@@ -52,6 +52,9 @@ impl PartialEq for Track {
     }
 }
 
+/// The app that is followed whenever it has something to play, before any other. Empty: as Windows sees it.
+pub static FIRST: Mutex<String> = Mutex::new(String::new());
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cmd {
     /// Sessions came or went; look again.
@@ -64,8 +67,12 @@ pub enum Cmd {
     Next,
     Prev,
     Seek(f64),
-    /// Follow the next app that has something to play.
+    /// Follow the app this many places further that has something to play.
+    Step(i32),
+    /// The same, but nobody asked for it: the one that comes first takes over again when it plays.
     Other,
+    /// Another one is `FIRST`.
+    First,
     Players,
     Preview(u64, Button),
 }
@@ -239,7 +246,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             Ok(())
         }));
         let mut watch: Option<Watch> = None;
-        let mut picked: Option<String> = None;
+        // The one that was gone to, its app, and whether that was nobody's wish.
+        let mut picked: Option<(Session, String, bool)> = None;
         let mut song = (String::new(), String::new(), None);
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
@@ -272,12 +280,26 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 }
             }
             let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-            if cmd == Cmd::Other && all.len() > 1 {
-                let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
-                picked = Some(name(&all[(at + 1) % all.len()]));
+            let step = match cmd {
+                Cmd::Other => 1,
+                Cmd::Step(n) => n,
+                _ => 0,
+            };
+            if step != 0 && all.len() > 1 {
+                let at = watch.as_ref().and_then(|w| all.iter().position(|s| *s == w.session).or_else(|| all.iter().position(|s| name(s) == name(&w.session)))).unwrap_or(0);
+                let to = &all[(at as i32 + step).rem_euclid(all.len() as i32) as usize];
+                picked = Some((to.clone(), name(to), cmd == Cmd::Other));
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+            let first = FIRST.lock().unwrap().clone();
+            let first = all.iter().find(|s| !first.is_empty() && name(s) == first);
+            let plays = |s: &Session| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+            let back = cmd == Cmd::First || cmd == Cmd::Players && picked.as_ref().is_some_and(|p| p.2) && first.is_some_and(plays);
+            if back {
+                picked = None;
+            }
+            if matches!(cmd, Cmd::Sessions | Cmd::Other | Cmd::Step(_)) || back || watch.is_none() {
+                let same = |p: &(Session, String, bool)| all.iter().find(|s| **s == p.0).or_else(|| all.iter().find(|s| name(s) == p.1)).cloned();
+                let chosen = picked.as_ref().and_then(same).or_else(|| first.cloned()).or_else(|| m.GetCurrentSession().ok());
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());

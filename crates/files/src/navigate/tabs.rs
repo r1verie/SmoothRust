@@ -144,16 +144,22 @@ pub(crate) fn tab_insert(h: HWND, at: usize, dir: PathBuf, activate: bool) {
 /// Removes tab `i` after it was dropped on another explorer window: the listing shows the next tab, or the window
 /// closes when it was the last one.
 pub(crate) fn tab_give(h: HWND, i: usize) {
-    let (count, active) = ST.with_borrow(|st| (st.tabs.len(), st.active));
+    let count = ST.with_borrow(|st| st.tabs.len());
     if i >= count { return; }
     if count == 1 {
-        unsafe { SendMessageW(h, WM_CLOSE, 0, 0) };
+        if !split::close_last() { unsafe { SendMessageW(h, WM_CLOSE, 0, 0) }; }
         return;
     }
+    tab_take(h, i);
+}
+
+/// Tab `i`, not the only one, goes without being remembered as closed: it is shown elsewhere now.
+pub(crate) fn tab_take(h: HWND, i: usize) {
     let (tab, was_active) = ST.with_borrow_mut(|st| {
         st.tabs.remove(i);
-        st.active = if i < active { active - 1 } else { active.min(st.tabs.len() - 1) };
-        (st.tab, i == active)
+        let before = st.active;
+        st.active = if i < before { before - 1 } else { before.min(st.tabs.len() - 1) };
+        (st.tab, i == before)
     });
     ui::on_tab_removed(i, was_active);
     if was_active {
@@ -176,21 +182,13 @@ pub(crate) fn tab_detach(h: HWND, i: usize) {
     let dir = ST.with_borrow(|st| (st.tabs.len() > 1).then(|| st.tabs.get(i).map(|t| t.dir.clone())).flatten());
     let Some(dir) = dir else { return };
     if let Err(e) = new_window(&dir) {
-        warn(h, &tf!("Не удалось открыть новое окно: {}", "Couldn't open a new window: {}", ar: "تعذر فتح نافذة جديدة: {}", ja: "新しいウィンドウを開けませんでした: {}", pt: "Não foi possível abrir uma nova janela: {}", zh: "无法打开新窗口：{}", es: "No se pudo abrir una ventana nueva: {}", de: "Neues Fenster konnte nicht geöffnet werden: {}", fr: "Impossible d’ouvrir une nouvelle fenêtre : {}", tr: "Yeni pencere açılamadı: {}", tw: "無法開啟新視窗：{}", ko: "새 창을 열 수 없습니다: {}", uk: "Не вдалося відкрити нове вікно: {}", pl: "Nie udało się otworzyć nowego okna: {}", e));
+        no_window(h, &e);
         return;
     }
-    let (tab, was_active) = ST.with_borrow_mut(|st| {
-        st.tabs.remove(i);
-        let before = st.active;
-        st.active = if i < before { before - 1 } else { before.min(st.tabs.len() - 1) };
-        (st.tab, i == before)
-    });
-    ui::on_tab_removed(i, was_active);
-    if was_active {
-        closed::show_active(h);
-    } else {
-        tab_text(tab, 0, "", false);
-    }
+    tab_take(h, i);
+}
+pub(crate) fn no_window(h: HWND, e: &std::io::Error) {
+    warn(h, &tf!("Не удалось открыть новое окно: {}", "Couldn't open a new window: {}", ar: "تعذر فتح نافذة جديدة: {}", ja: "新しいウィンドウを開けませんでした: {}", pt: "Não foi possível abrir uma nova janela: {}", zh: "无法打开新窗口：{}", es: "No se pudo abrir una ventana nueva: {}", de: "Neues Fenster konnte nicht geöffnet werden: {}", fr: "Impossible d’ouvrir une nouvelle fenêtre : {}", tr: "Yeni pencere açılamadı: {}", tw: "無法開啟新視窗：{}", ko: "새 창을 열 수 없습니다: {}", uk: "Не вдалося відкрити нове вікно: {}", pl: "Nie udało się otworzyć nowego okna: {}", e));
 }
 
 pub(crate) fn tab_select(h: HWND, i: usize) {
@@ -208,11 +206,12 @@ pub(crate) fn tab_show(i: usize, show: impl FnOnce() -> bool) -> bool {
 
 pub(crate) fn tab_close(h: HWND) {
     let (count, active) = ST.with_borrow(|st| (st.tabs.len(), st.active));
-    if count == 1 { unsafe { SendMessageW(h, WM_CLOSE, 0, 0) }; } else { tab_close_at(h, active); }
+    if count == 1 { if !split::close_last() { unsafe { SendMessageW(h, WM_CLOSE, 0, 0) }; } } else { tab_close_at(h, active); }
 }
 
 /// Closes tab `i` (the last one stays). The listing changes only when the active tab was the one closed.
 pub(crate) fn tab_close_at(h: HWND, i: usize) {
+    if split::on() && ST.with_borrow(|st| st.tabs.len()) == 1 { return tab_close(h); }
     save_tab_view(); // Ctrl+Shift+T brings the tab back as it was left
     let (tab, was_active) = ST.with_borrow_mut(|st| {
         if st.tabs.len() < 2 || i >= st.tabs.len() { return (st.tab, None); }

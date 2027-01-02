@@ -134,6 +134,9 @@ pub struct Wave {
     shapes: Vec<CompositionSpriteShape>,
     /// Where each bar was last sent.
     told: Cell<[f32; 5]>,
+    /// The way of a bar over `by` to `to`. Made once: it is needed all the time while music plays.
+    way: ScalarKeyFrameAnimation,
+    time: Cell<Duration>,
 }
 const BAR: [&HSTRING; 5] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e")];
 
@@ -162,7 +165,11 @@ impl Wave {
             visual.Shapes()?.Append(&s)?;
             shapes.push(s);
         }
-        let w = Wave { visual, props, shapes, told: Cell::new([0.0; 5]) };
+        let way = c.CreateScalarKeyFrameAnimation()?;
+        let line = c.CreateLinearEasingFunction()?;
+        way.InsertExpressionKeyFrameWithEasingFunction(0.5, h!("by"), &line)?;
+        way.InsertExpressionKeyFrameWithEasingFunction(1.0, h!("to"), &line)?;
+        let w = Wave { visual, props, shapes, told: Cell::new([0.0; 5]), way, time: Cell::default() };
         w.color(gfx, col)?;
         Ok(w)
     }
@@ -170,25 +177,25 @@ impl Wave {
         let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
         self.shapes.iter().try_for_each(|s| s.SetFillBrush(&b))
     }
-    /// Loudness of each bar, 0–1; it is reached in `time`.
-    pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
+    /// Loudness of each bar, 0–1, after half of the time and at its end.
+    pub fn set(&self, levels: &[[f32; 5]; 2], time: Duration) -> Result<()> {
         // Less than half a pixel is not to be seen.
         let mut told = self.told.get();
         let far = |was: f32, v: f32| (was - v).abs() > 0.02 || v == 0.0 && was != 0.0;
-        if !told.iter().zip(levels).any(|(w, v)| far(*w, *v)) {
+        if !levels.iter().any(|l| told.iter().zip(l).any(|(w, v)| far(*w, *v))) {
             return Ok(());
         }
-        let c = self.props.Compositor()?;
-        let line = c.CreateLinearEasingFunction()?;
-        for ((n, v), was) in BAR.iter().zip(levels).zip(&mut told) {
-            if !far(*was, *v) {
+        if self.time.replace(time) != time {
+            self.way.SetDuration(span(time))?;
+        }
+        for (((n, by), v), was) in BAR.iter().zip(&levels[0]).zip(&levels[1]).zip(&mut told) {
+            if !far(*was, *by) && !far(*was, *v) {
                 continue;
             }
             *was = *v;
-            let a = c.CreateScalarKeyFrameAnimation()?;
-            a.InsertKeyFrameWithEasingFunction(1.0, v.clamp(0.0, 1.0), &line)?;
-            a.SetDuration(span(time))?;
-            self.props.StartAnimation(n, &a)?;
+            self.way.SetScalarParameter(h!("by"), by.clamp(0.0, 1.0))?;
+            self.way.SetScalarParameter(h!("to"), v.clamp(0.0, 1.0))?;
+            self.props.StartAnimation(n, &self.way)?;
         }
         self.told.set(told);
         Ok(())
@@ -337,5 +344,48 @@ impl Lens {
         a.InsertKeyFrame(1.0, k)?;
         a.SetDuration(span(time.max(Duration::from_millis(1))))?;
         self.props.StartAnimation(h!("k"), &a)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// What a second of music costs. By hand: cargo test --profile fast -p smooth-compose -- --ignored --nocapture wave
+    #[test]
+    #[ignore]
+    fn wave_cycles() {
+        use windows::Win32::System::Threading::GetCurrentThread;
+        use windows::Win32::System::WinRT::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn QueryThreadCycleTime(h: windows::Win32::Foundation::HANDLE, c: *mut u64) -> i32;
+        }
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = Gfx::new().unwrap();
+        let w = Wave::new(&gfx, smooth_shapes::rect(0.0, 0.0, 26.0, 20.0), Color::WHITE).unwrap();
+        let now = || unsafe {
+            let mut c = 0;
+            QueryThreadCycleTime(GetCurrentThread(), &mut c);
+            c
+        };
+        let (mut own, begun) = (0, now());
+        for i in 0..45 {
+            let t = now();
+            w.set(&std::array::from_fn(|j| std::array::from_fn(|k| (((2 * i + j) * (k + 3)) % 10) as f32 / 10.0)), Duration::from_millis(80)).unwrap();
+            own += now() - t;
+            std::thread::sleep(Duration::from_millis(66));
+            unsafe {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+                SetTimer(None, 0, 10, None);
+                let _ = GetMessageW(&mut m, None, 0, 0);
+                let _ = KillTimer(None, m.wParam.0);
+            }
+        }
+        println!("million cycles a second: {:.1} of ours, {:.1} with what Windows sends", own as f64 / 3e6, (now() - begun) as f64 / 3e6);
     }
 }

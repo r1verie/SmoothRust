@@ -1,6 +1,6 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 use super::*;
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmFlush, DwmSetWindowAttribute};
 
 // ---------- window frame ----------
 
@@ -19,7 +19,8 @@ pub fn dark_title(h: HWND) {
 
 /// Shows a new window with `show`, but on screen only once it is painted: Windows puts a window up at once, and until its
 /// first WM_PAINT what it had at its first size is plain white (#2552). Painting right after `show` is still too late now and
-/// then; a cloaked window counts as visible, so it can paint before anyone sees it. The price is Windows' opening animation.
+/// then; a cloaked window counts as visible, so it can paint before anyone sees it. Of its opening animation Windows then only
+/// shows how the window grows, so that it comes out of nothing is up to us.
 pub fn show_painted(h: HWND, show: impl FnOnce()) {
     unsafe {
         let cloak = |on: i32| { DwmSetWindowAttribute(h, DWMWA_CLOAK as u32, &on as *const _ as _, 4); };
@@ -27,8 +28,32 @@ pub fn show_painted(h: HWND, show: impl FnOnce()) {
         show();
         RedrawWindow(h, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
         super::list_draw::seen_from_now();
+        let fades = animates() && SetWindowLongW(h, GWL_EXSTYLE, GetWindowLongW(h, GWL_EXSTYLE) | WS_EX_LAYERED as i32) >= 0 && SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA) != 0;
         cloak(0);
+        if fades { fade_in(h); }
     }
+}
+
+/// Are windows to open with the animation of Windows, and not out of the bar?
+unsafe fn animates() -> bool {
+    if winrust_common::home::look().is_some_and(|l| l.flies) { return false; }
+    let mut a = ANIMATIONINFO { cbSize: size_of::<ANIMATIONINFO>() as u32, iMinAnimate: 0 };
+    SystemParametersInfoW(SPI_GETANIMATION, a.cbSize, &mut a as *mut _ as _, 0) != 0 && a.iMinAnimate != 0
+}
+/// From nothing to all of it, a step for each picture of the screen, as long as Windows lets a window grow.
+fn fade_in(h: HWND) {
+    const FADES: f32 = 0.13;
+    let h = h as isize;
+    std::thread::spawn(move || unsafe {
+        let (h, since) = (h as HWND, std::time::Instant::now());
+        loop {
+            let t = (since.elapsed().as_secs_f32() / FADES).min(1.0);
+            SetLayeredWindowAttributes(h, 0, (255.0 * (1.0 - (1.0 - t) * (1.0 - t))) as u8, LWA_ALPHA);
+            if t >= 1.0 || DwmFlush() != 0 { break; }
+        }
+        SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
+        SetWindowLongW(h, GWL_EXSTYLE, GetWindowLongW(h, GWL_EXSTYLE) & !(WS_EX_LAYERED as i32));
+    });
 }
 
 /// Dark context menus / scrollbars for the whole process (uxtheme's unnamed exports 135 and 136). Missing = stays light.

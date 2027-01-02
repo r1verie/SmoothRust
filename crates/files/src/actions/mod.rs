@@ -181,6 +181,7 @@ pub(super) fn rename_new(name: Option<String>) {
 // dialogs and undo, but never wait for PerformOperations in the browser's message loop.
 
 mod as_admin;
+mod beside;
 mod folder;
 pub(super) use folder::{folder_program, folder_program_label, switch_folder_program};
 mod from_zip;
@@ -289,6 +290,8 @@ pub(super) fn shell_open(h: HWND, p: PathBuf) {
                 return;
             }
             open::OpenPlan::RunAs => open::shell_execute_path(hw as HWND, &path, None, true),
+            // its program can go on to the files beside it, in the order they have here (#58)
+            open::OpenPlan::Open if beside::has_neighbours(&path) && beside::open(&path, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed)) => {}
             open::OpenPlan::Open => open::shell_execute_path(hw as HWND, &path, None, false),
         }
         // an unassociated file makes Windows show its "How do you want to open this file?" chooser, which lands partly off

@@ -59,7 +59,7 @@ impl Pixels {
                     let r = radius as isize;
                     let mut sum: u32 = (-r..=r).map(|i| src[at(i) + c] as u32).sum();
                     for i in 0..n as isize {
-                        dst[at(i) + c] = (sum / (2 * r as u32 + 1)) as u8;
+                        dst[at(i) + c] = ((sum + r as u32) / (2 * r as u32 + 1)) as u8;
                         sum = sum + src[at(i + r + 1) + c] as u32 - src[at(i - r) + c] as u32;
                     }
                 }

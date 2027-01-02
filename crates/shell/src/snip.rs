@@ -116,7 +116,7 @@ pub fn start(app: &crate::app::App) {
     let left = s.m.x + (s.m.w - w) / 2;
     let top = s.m.y + (14. * k).round() as i32;
     let pad = (10. * k).round() as i32;
-    let back = crate::win::panel_background(left + pad, top + pad, w - 2 * pad, h - 2 * pad).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+    let back = crate::win::panel_background(left + pad, top + pad, w - 2 * pad, h - 2 * pad).map(|mut p| { p.blur(crate::win::SOFT); Bitmap::new(p.w, p.h, p.bgra) });
     let look = |i: i32| app.gfx.offscreen(w as u32, h as u32, k, |p| draw(p, &app.st.pal, back.as_deref(), 0., i));
     let (Ok(a), Ok(b), Ok(c)) = (look(0), look(1), look(2)) else { return };
     let bar = Toolbar { left, top, w, h, k, looks: vec![a, b, c] };
@@ -363,6 +363,12 @@ unsafe fn run(mut bar: Toolbar) {
                 ReleaseCapture();
                 ReleaseDC(hwnd, dc);
                 ShowWindow(over, SW_HIDE);
+                // Ended with Esc, it keeps the keyboard unseen until the key is let go. The window below would hear the rest of it.
+                SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+                while chosen.is_none() && GetForegroundWindow() == hwnd && smooth_platform::util::down(windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE) {
+                    while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {}
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
                 ShowWindow(hwnd, SW_HIDE);
                 if let Some(r) = chosen {
                     GdiFlush();

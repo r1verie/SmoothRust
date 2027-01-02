@@ -21,6 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 pub enum Load {
     Files(Vec<String>),
     Text(String),
+    /// An app, by its id and its name: what arrives there is a shortcut to it.
+    App(String, String),
 }
 
 /// One of ours is under way, so our own windows do not want it.
@@ -96,6 +98,7 @@ unsafe fn drag(load: &Load) -> Result<bool> {
         let data = match load {
             Load::Files(f) => files(f)?,
             Load::Text(t) => text(t)?,
+            Load::App(id, name) => files(&[smooth_platform::apps::write_shortcut(id, name).ok_or(Error::from(E_FAIL))?])?,
         };
         let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
         if GetAsyncKeyState(button.0 as i32) >= 0 {

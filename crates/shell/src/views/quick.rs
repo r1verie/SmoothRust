@@ -16,9 +16,11 @@ fn tray(st: &State) -> Vec<usize> {
 }
 
 /// Those that are not on the bar already.
-fn background(st: &State, ctx: Ctx) -> Vec<usize> {
+pub(super) fn background(st: &State, ctx: Ctx) -> Vec<usize> {
     let on_bar = super::bar::tray_on_bar(st, ctx);
-    tray(st).into_iter().filter(|i| !on_bar.contains(i)).collect()
+    let mut rest: Vec<usize> = tray(st).into_iter().filter(|i| !on_bar.contains(i)).collect();
+    st.sort_tray(&mut rest);
+    rest
 }
 
 fn tray_label(st: &State, i: usize) -> String {
@@ -36,10 +38,14 @@ pub(super) fn toggle_pin(key: String) -> Act {
 
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let tip = tray_label(ui.st, i);
+    let key = ui.st.tray_key(i);
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
-    s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    s.tip = Some(tip.clone());
+    s.drag = Some(key.clone());
+    let draw = ui.st.icon(&format!("tray:{i}")).map_or(Drawn::Letter(tip), |b| Drawn::Icon(b, 1.0));
+    // Not a part of the page, so that it can be dragged and the others can make room.
+    ui.out.sprites.push(Sprite { key: format!("tray@{key}"), r: q.center(16.0, 16.0), draw, magnify: false });
 }
 /// Only where there is something to choose.
 fn rates(st: &State, ctx: Ctx) -> Option<&smooth_platform::refresh::Rates> {
@@ -472,7 +478,13 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 choice(ui, r, &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
             }
             a.cut_top(12.0);
-            ui.text(tr("Apps"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+            let mut top = a.cut_top(28.0);
+            // The one of Windows: which app plays on which output is chosen there.
+            let mixer = tr("Open volume mixer");
+            // It ends where the rows above end, also while it is lit.
+            let w = ui.p.measure(mixer, 13.0, 600) + 21.0;
+            ui.button(top.cut_right(w), None, mixer, Kind::Quiet, Act::Url("ms-settings:apps-volume".into()));
+            ui.text(tr("Apps"), top.inset(4.0, 0.0), 12.5, 600, c.dim);
             a.cut_top(4.0);
             sessions(ui, a);
         }

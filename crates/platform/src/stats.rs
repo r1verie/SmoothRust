@@ -7,7 +7,6 @@ use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
-use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::DeviceIoControl;
@@ -47,6 +46,8 @@ pub struct Sampler {
     drives: HashMap<u32, (i64, i64)>,
     /// `(creation_time, kernel + user)` per PID for `top()`.
     per_process: HashMap<u32, (u64, u64)>,
+    /// The file of each process, with its creation time: it never changes, and asking opens the process.
+    files: HashMap<u32, (u64, String)>,
     process_total: u64,
 }
 
@@ -107,41 +108,27 @@ impl Sampler {
     /// The `n` programs that take the most memory and the `n` that work the hardest, processes of one
     /// program added together. In no order.
     pub fn top(&mut self, n: usize) -> Vec<Process> {
-        let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
-        let mut seen = HashMap::with_capacity(self.per_process.len());
+        let mut by_exe: HashMap<&str, (f32, u64)> = HashMap::new();
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
-        let mut buf = [0u16; 1024];
-        unsafe {
-            let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![] };
-            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-            let mut more = Process32FirstW(s, &mut e).is_ok();
-            while more {
-                let pid = e.th32ProcessID;
-                if let Some(p) = (pid > 4).then(|| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()).flatten() {
-                    let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
-                    let _ = GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
-                    let (mut a, mut b, mut k, mut u) = Default::default();
-                    let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
-                    let mut len = buf.len() as u32;
-                    let exe = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).map(|_| String::from_utf16_lossy(&buf[..len as usize])).unwrap_or_default();
-                    let _ = CloseHandle(p);
-                    let (created, used) = (ft(a), ft(k) + ft(u));
-                    let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
-                    seen.insert(pid, (created, used));
-                    if !exe.is_empty() {
-                        let entry = by_exe.entry(exe).or_insert((0.0, 0));
-                        entry.0 += cpu;
-                        entry.1 += c.PrivateUsage as u64;
-                    }
-                }
-                more = Process32NextW(s, &mut e).is_ok();
-            }
-            let _ = CloseHandle(s);
+        let all = processes();
+        let mut seen = HashMap::with_capacity(all.len());
+        self.files.retain(|pid, (born, _)| all.iter().any(|p| p.pid == *pid && p.born == *born));
+        for p in &all {
+            self.files.entry(p.pid).or_insert_with(|| (p.born, file_of(p.pid)));
         }
+        for p in &all {
+            let cpu = process_cpu(self.per_process.get(&p.pid).copied(), p.born, p.used, dt);
+            seen.insert(p.pid, (p.born, p.used));
+            if let Some((_, exe)) = self.files.get(&p.pid).filter(|f| !f.1.is_empty()) {
+                let entry = by_exe.entry(exe).or_insert((0.0, 0));
+                entry.0 += cpu;
+                entry.1 += p.memory;
+            }
+        }
+        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe: exe.into(), cpu, memory }).collect();
         self.per_process = seen;
         self.process_total = total;
-        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
         out.sort_by_key(|p| std::cmp::Reverse(p.memory));
         let mut rest = out.split_off(n.min(out.len()));
         // Whoever is in both lists is already in the first.
@@ -151,6 +138,82 @@ impl Sampler {
         rest.retain(|p| p.cpu > 0.0 && p.cpu >= least);
         out.extend(rest);
         out
+    }
+}
+
+struct Running {
+    pid: u32,
+    born: u64,
+    /// Kernel and user time since then.
+    used: u64,
+    memory: u64,
+}
+/// Every process, from one call into the kernel. Opening them one by one costs ten times as much.
+fn processes() -> Vec<Running> {
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQuerySystemInformation(class: u32, info: *mut std::ffi::c_void, len: u32, ret: *mut u32) -> i32;
+    }
+    /// The beginning of SYSTEM_PROCESS_INFORMATION.
+    #[repr(C)]
+    struct Info {
+        next: u32,
+        threads: u32,
+        private_ws: u64,
+        faults: [u32; 2],
+        cycles: u64,
+        created: u64,
+        user: u64,
+        kernel: u64,
+        name: (usize, usize),
+        priority: usize,
+        pid: usize,
+        parent: usize,
+        handles: [u32; 2],
+        key: usize,
+        virt: [usize; 2],
+        page_faults: usize,
+        ws: [usize; 2],
+        pools: [usize; 4],
+        pagefile: usize,
+    }
+    let mut buf = vec![0u64; 1 << 16];
+    for _ in 0..4 {
+        let (len, mut need) = (buf.len() * 8, 0u32);
+        let st = unsafe { NtQuerySystemInformation(5, buf.as_mut_ptr().cast(), len as u32, &mut need) };
+        if st as u32 == 0xC000_0004 {
+            // Too short. More may start before the next try.
+            buf = vec![0; need as usize / 8 + (1 << 13)];
+            continue;
+        }
+        if st < 0 {
+            break;
+        }
+        let (mut out, mut at) = (Vec::with_capacity(400), 0);
+        while at + size_of::<Info>() <= len {
+            let p = unsafe { buf.as_ptr().cast::<u8>().add(at).cast::<Info>().read_unaligned() };
+            // Not the idle process and the kernel.
+            if p.pid > 4 {
+                out.push(Running { pid: p.pid as u32, born: p.created, used: p.kernel + p.user, memory: p.pagefile as u64 });
+            }
+            if p.next == 0 {
+                break;
+            }
+            at += p.next as usize;
+        }
+        return out;
+    }
+    vec![]
+}
+/// Empty for one that nobody may ask.
+fn file_of(pid: u32) -> String {
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let exe = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).map(|_| String::from_utf16_lossy(&buf[..len as usize]));
+        let _ = CloseHandle(p);
+        exe.unwrap_or_default()
     }
 }
 
@@ -251,6 +314,7 @@ pub fn running(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::ProcessStatus::*;
     #[test]
     fn programs_are_listed_and_measured() {
         let mut s = Sampler::default();
@@ -261,6 +325,22 @@ mod tests {
         assert!(first.windows(2).all(|w| w[0].memory >= w[1].memory));
         std::thread::sleep(std::time::Duration::from_millis(120));
         assert!(s.top(6).len() >= 6);
+    }
+    #[test]
+    fn the_kernel_and_the_process_itself_say_the_same() {
+        let me = std::process::id();
+        let all = processes();
+        let p = all.iter().find(|p| p.pid == me).unwrap();
+        let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
+        let (mut a, mut b, mut k, mut u) = Default::default();
+        unsafe {
+            GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32).unwrap();
+            GetProcessTimes(GetCurrentProcess(), &mut a, &mut b, &mut k, &mut u).unwrap();
+        }
+        assert_eq!(p.born, ft(a));
+        assert!(p.used <= ft(k) + ft(u));
+        assert!(p.memory.abs_diff(c.PrivateUsage as u64) < 32 << 20, "{} {}", p.memory, c.PrivateUsage);
+        assert!(file_of(me).eq_ignore_ascii_case(&std::env::current_exe().unwrap().to_string_lossy()));
     }
     #[test]
     fn activity_is_the_time_not_idle() {

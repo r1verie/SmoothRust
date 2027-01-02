@@ -79,14 +79,14 @@ pub(crate) unsafe fn layout_nav_and_list(cw: i32, ch: i32) {
 
 /// Lays out the navigation pane, the file list views and the details pane again (used while the details pane is dragged).
 pub(crate) unsafe fn relayout_pane(h: HWND) {
-    let mut pr: RECT = std::mem::zeroed();
-    GetClientRect(GetParent(h), &mut pr);
+    let pr = crate::split::client(GetParent(h));
     layout_nav_and_list(pr.right, pr.bottom);
 }
 
 /// Chrome on top, the pane on the left (hidden when the window is narrow), the list takes the rest.
 pub unsafe fn layout_children(cw: i32, ch: i32) {
     let chrome = ST.with(|c| c.try_borrow().map_or(ptr::null_mut(), |s| s.tab));
+    let cw = crate::split::lay(cw, ch);
     MoveWindow(chrome, 0, bar_height(chrome), cw, chrome_height(cw), 1);
     layout_nav_and_list(cw, ch);
 }

@@ -7,25 +7,94 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::Matrix3x2;
 
-type Shared = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PROPERTIES, *mut c_void, *mut *mut c_void, *mut isize) -> HRESULT;
+pub(crate) type Shared = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PROPERTIES, *mut c_void, *mut *mut c_void, *mut isize) -> HRESULT;
 
 /// Not in the documentation, but what the system's own window switcher is made of. Without it
 /// the pictures still work, only their corners are square.
-fn shared() -> Option<Shared> {
+pub(crate) fn shared() -> Option<Shared> {
     unsafe {
         let f = GetProcAddress(GetModuleHandleW(w!("dwmapi.dll")).ok()?, PCSTR(147 as _))?;
         Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, Shared>(f))
     }
 }
 
-struct Tree {
-    dev: IDCompositionDesktopDevice,
-    host: IDCompositionVisual2,
+/// Nothing is seen outside of `r`, which has round corners.
+pub(crate) fn rounded(dev: &IDCompositionDesktopDevice, r: Rect, q: f32) -> Result<IDCompositionRectangleClip> {
+    unsafe {
+        let clip = dev.CreateRectangleClip()?;
+        clip.SetLeft2(r.x)?;
+        clip.SetTop2(r.y)?;
+        clip.SetRight2(r.right())?;
+        clip.SetBottom2(r.bottom())?;
+        clip.SetTopLeftRadiusX2(q)?;
+        clip.SetTopLeftRadiusY2(q)?;
+        clip.SetTopRightRadiusX2(q)?;
+        clip.SetTopRightRadiusY2(q)?;
+        clip.SetBottomLeftRadiusX2(q)?;
+        clip.SetBottomLeftRadiusY2(q)?;
+        clip.SetBottomRightRadiusX2(q)?;
+        clip.SetBottomRightRadiusY2(q)?;
+        Ok(clip)
+    }
+}
+
+/// How far inside a window its picture begins. There is a border around most windows that nobody sees, and in what `shared` gives
+/// that is counted, although `size`, that of the picture, is without it. A maximised window hangs over the screen by as much.
+pub(crate) fn border(source: isize, size: (i32, i32)) -> (i32, i32) {
+    let w = HWND(source as _);
+    unsafe {
+        if !IsIconic(w).as_bool() {
+            let (mut all, mut seen) = (RECT::default(), RECT::default());
+            let known = GetWindowRect(w, &mut all).and_then(|_| DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32));
+            return if known.is_ok() { inside(seen.left - all.left, seen.top - all.top) } else { (0, 0) };
+        }
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if GetWindowPlacement(w, &mut p).is_err() || GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0 {
+            return (0, 0);
+        }
+        let dpi = GetDpiForWindow(w).max(96);
+        let edge = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        let n = p.rcNormalPosition;
+        border_of(p.flags.contains(WPF_RESTORETOMAXIMIZED), edge, (n.right - n.left, n.bottom - n.top), size)
+    }
+}
+/// More than that is no border, but a window that is about to have another size.
+fn inside(x: i32, y: i32) -> (i32, i32) {
+    if (0..60).contains(&x) && (0..60).contains(&y) { (x, y) } else { (0, 0) }
+}
+/// The same for a window that is minimised: `whole` if it fills the screen when it comes back, otherwise it was as large as `all`.
+fn border_of(whole: bool, edge: i32, all: (i32, i32), size: (i32, i32)) -> (i32, i32) {
+    if whole {
+        return (edge, edge);
+    }
+    let (w, h) = (all.0 - size.0, all.1 - size.1);
+    // It fills a part of the screen, and goes back to another size than that: then it has the usual border.
+    if !(0..60).contains(&w) || !(0..60).contains(&h) {
+        return (edge - 1, 0);
+    }
+    // As much at the sides as below, and at the top what is left.
+    (w / 2, (h - w / 2).max(0))
+}
+
+pub(crate) struct Tree {
+    pub dev: IDCompositionDesktopDevice,
+    pub host: IDCompositionVisual2,
     _target: IDCompositionTarget,
 }
 impl Tree {
+    pub fn new(win: HWND) -> Result<Tree> {
+        unsafe {
+            let dev: IDCompositionDesktopDevice = DCompositionCreateDevice2(None)?;
+            let _target = dev.CreateTargetForHwnd(win, true)?;
+            let host = dev.CreateVisual()?;
+            _target.SetRoot(&host)?;
+            Ok(Tree { dev, host, _target })
+        }
+    }
     /// The device is lost when the display or the graphics driver starts over.
     fn valid(&self) -> bool {
         unsafe { self.dev.cast::<IDCompositionDevice>().map_or(true, |d| d.CheckDeviceState().is_ok_and(|ok| ok.as_bool())) }
@@ -67,7 +136,7 @@ fn bend(s: f64) -> (f64, f64) {
     (a * 0.16 + b * 0.3 + c, a + b + c)
 }
 /// How far it is at a part of its time.
-fn eased(t: f64) -> f64 {
+pub(crate) fn eased(t: f64) -> f64 {
     let (mut lo, mut hi) = (0.0, 1.0);
     for _ in 0..20 {
         let m = (lo + hi) / 2.0;
@@ -156,16 +225,7 @@ impl Thumbs {
     }
     fn tree(&mut self) -> Option<&Tree> {
         if self.tree.is_none() {
-            self.tree = unsafe {
-                (|| -> Result<Tree> {
-                    let dev: IDCompositionDesktopDevice = DCompositionCreateDevice2(None)?;
-                    let _target = dev.CreateTargetForHwnd(self.win, true)?;
-                    let host = dev.CreateVisual()?;
-                    _target.SetRoot(&host)?;
-                    Ok(Tree { dev, host, _target })
-                })()
-                .ok()
-            };
+            self.tree = Tree::new(self.win).ok();
         }
         self.tree.as_ref()
     }
@@ -301,10 +361,11 @@ impl Thumbs {
             let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
             if let (Some(f), Some(t)) = (shared(), self.tree()) {
                 const ENABLE_3D: u32 = 0x400_0000;
+                let (bx, by) = border(src, (size.cx, size.cy));
                 let p = DWM_THUMBNAIL_PROPERTIES {
                     dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | ENABLE_3D,
                     rcDestination: whole,
-                    rcSource: whole,
+                    rcSource: RECT { left: bx, top: by, right: bx + size.cx, bottom: by + size.cy },
                     opacity: 255,
                     fVisible: true.into(),
                     ..Default::default()
@@ -369,20 +430,7 @@ fn place(t: &Tree, v: &IUnknown, at: Rect, seen: Rect, k: f32, radius: f32) -> R
     unsafe {
         let v: IDCompositionVisual2 = v.cast()?;
         let _ = v.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);
-        let clip = t.dev.CreateRectangleClip()?;
-        clip.SetLeft2((seen.x - at.x) / k)?;
-        clip.SetTop2((seen.y - at.y) / k)?;
-        clip.SetRight2((seen.right() - at.x) / k)?;
-        clip.SetBottom2((seen.bottom() - at.y) / k)?;
-        let q = radius / k;
-        clip.SetTopLeftRadiusX2(q)?;
-        clip.SetTopLeftRadiusY2(q)?;
-        clip.SetTopRightRadiusX2(q)?;
-        clip.SetTopRightRadiusY2(q)?;
-        clip.SetBottomLeftRadiusX2(q)?;
-        clip.SetBottomLeftRadiusY2(q)?;
-        clip.SetBottomRightRadiusX2(q)?;
-        clip.SetBottomRightRadiusY2(q)?;
+        let clip = rounded(&t.dev, rect((seen.x - at.x) / k, (seen.y - at.y) / k, seen.w / k, seen.h / k), radius / k)?;
         let page = t.dev.CreateVisual()?;
         page.SetTransform2(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: at.x, M32: at.y })?;
         page.SetClip(&clip)?;
@@ -404,8 +452,15 @@ impl Drop for Thumbs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::UI::WindowsAndMessaging::*;
 
+    #[test]
+    fn a_picture_begins_where_the_window_is_seen() {
+        assert_eq!(border_of(false, 8, (1355, 801), (1341, 794)), (7, 0), "the usual window");
+        assert_eq!(border_of(true, 8, (900, 600), (1920, 1018)), (8, 8), "it hangs over the screen on all sides");
+        assert_eq!(border_of(false, 8, (800, 600), (800, 600)), (0, 0), "one without a border");
+        assert_eq!(border_of(false, 8, (1355, 801), (960, 1018)), (7, 0), "half of the screen");
+        assert_eq!((inside(7, 0), inside(-3, 0), inside(500, 2)), ((7, 0), (0, 0), (0, 0)));
+    }
     #[test]
     fn a_picture_leaves_no_strips_unless_it_would_lose_much() {
         let at = rect(0.0, 0.0, 214.0, 128.0);

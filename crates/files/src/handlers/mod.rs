@@ -49,6 +49,7 @@ thread_local! { static RETRY: std::cell::RefCell<Option<(usize, String, String)>
 
 pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
         ui::set_dpi(GetDpiForWindow(h));
+        if !desk() { split::begin(h); }
         let inst = GetModuleHandleW(ptr::null());
         labels::reload(); // before the pane and the tabs are painted
         // desktop mode has no tab bar / address bar: the null handles are harmless to every SendMessage below
@@ -84,7 +85,6 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             desk_alpha::attach(list);
             winrust_common::wallpaper::bmp(false); // made once, then only looked at
             reload_wall();
-            winrust_common::stages::done("wallpaper");
             // like explorer's desktop: wallpaper apps look for a SHELLDLL_DefView under Progman
             CreateWindowExW(WS_EX_LAYERED, w("SHELLDLL_DefView").as_ptr(), ptr::null(), WS_CHILD, 0, 0, 0, 0, h, 0 as _, inst, ptr::null());
             watch_desktop(h as isize);
@@ -140,13 +140,9 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
         // and walks up from there to the desktop window: it must accept the drop too
         if desk() { preview::attach(list); let _ = sh::register_drop(h as _, h as isize); }
         if desk() {
-            winrust_common::stages::done("window");
             load(h, sh::desktop_dirs().into_iter().next().unwrap_or_default());
-            use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
-            let mut dirs: Vec<PathBuf> = [&FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos].iter().filter_map(|id| sh::known_dir(id)).collect();
-            dirs.extend(pins::load(&[]));
-            shellwin::register_resident(&dirs);
-            winrust_common::stages::done("icons");
+            // The desktop is to be seen and painted first.
+            windows_sys::Win32::UI::WindowsAndMessaging::SetTimer(h, STAND_INS, 700, None);
             if !winrust_common::permanent::active() { classic::start(h); } // no window of Explorer comes up then
         } else {
             listing::start(h);
@@ -210,6 +206,7 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
             26 => details::toggle(h), // the toolbar's details pane button
             27 => tab_move((lp as usize) & 0xffff, ((lp as usize) >> 16) & 0xffff), // a tab was dragged to a new place on the bar
             28 => tab_detach(h, lp as usize), // a tab was dragged out of the bar: open it in a new window
+            31 => split::open(h, lp as usize & 0xffff, lp >> 16 & 1 != 0), // a tab was dropped on one side of the folder
             29 => tab_give(h, lp as usize), // a tab was dropped on another explorer window: remove it, or close this window if it was the last
             30 => { if let Some(p) = ui::nav_path(lp as usize).filter(|p| ui::can_open_nav_in_tab(p)) { tab_open(p); } } // middle click on a folder in the left pane: open it in a new tab
             21 => { if let Some(p) = ui::crumb_path(lp as usize) { go(h, p); } } // a part of the path in the address pill

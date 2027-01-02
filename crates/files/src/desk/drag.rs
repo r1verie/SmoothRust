@@ -152,7 +152,7 @@ pub fn drag_end(h: HWND, list: HWND) -> bool {
     let at = DROP_AT.take().or_else(|| unsafe {
         let mut c = POINT { x: 0, y: 0 };
         GetCursorPos(&mut c);
-        (GetAncestor(WindowFromPoint(c), GA_ROOT) == h).then_some((c.x, c.y))
+        (split::root(WindowFromPoint(c)) == h).then_some((c.x, c.y))
     });
     let Some(at) = at else { return false };
     let mut pt = POINT { x: at.0, y: at.1 };

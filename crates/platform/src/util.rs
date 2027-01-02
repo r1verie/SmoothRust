@@ -258,6 +258,10 @@ pub fn cursor() -> (i32, i32) {
 pub fn pressed(k: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(k.0 as i32) != 0 }
 }
+/// Whether a key is held down right now, whoever has the keyboard.
+pub fn down(k: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(k.0 as i32) < 0 }
+}
 pub fn monitor_at(x: i32, y: i32) -> isize {
     unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST).0 as isize }
 }
@@ -305,6 +309,22 @@ pub fn run_high(target: &str, args: &str) -> bool {
         let _ = CloseHandle(i.hProcess);
         code == 0
     }
+}
+/// The same, but it waits until Windows is through with it, and says why it did not work instead of showing a message.
+pub fn start(target: &str, args: &str, admin: bool) -> Result<()> {
+    let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let [file, args, dir] = [target, args, &dir].map(HSTRING::from);
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: if admin { w!("runas") } else { w!("open") },
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut i) }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Folder {

@@ -16,8 +16,12 @@ pub(crate) unsafe fn margin_dirty(list: HWND) {
 pub unsafe fn paint_status(h: HWND) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let dc = BeginPaint(h, &mut ps);
-    let mut cr: RECT = std::mem::zeroed();
-    GetClientRect(h, &mut cr);
+    let cr = crate::split::client(h);
+    if let Some(g) = crate::split::gap() {
+        fill(dc, g, pal().bg, 0);
+        let mid = (g.left + g.right) / 2;
+        fill(dc, rc(mid, g.top, mid + 1, g.bottom), pal().line, 0);
+    }
     // The window paints the left margin. The list and its header paint the right one, before the scrollbar.
     let (top, bottom) = (bar_height(h) + chrome_height(cr.right), cr.bottom - sc(STATUS_H));
     let nav = NAVWND.get() as HWND;
@@ -88,8 +92,7 @@ pub unsafe fn paint_status(h: HWND) {
 }
 
 pub unsafe fn status_dirty(h: HWND) {
-    let mut cr: RECT = std::mem::zeroed();
-    GetClientRect(h, &mut cr);
+    let cr = crate::split::client(h);
     let strip = rc(0, cr.bottom - sc(STATUS_H), cr.right, cr.bottom);
     InvalidateRect(h, &strip, 0);
     if checks::on() { // the box over the list tells whether all are selected

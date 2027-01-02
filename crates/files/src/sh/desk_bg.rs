@@ -114,7 +114,8 @@ impl DeskExtras {
     /// Does it, if `id` is one of theirs.
     pub(crate) fn run(&self, h: *mut std::ffi::c_void, id: i32, at: windows_sys::Win32::Foundation::POINT) -> bool {
         if let Some(a) = usize::try_from(id - APP as i32).ok().and_then(|i| self.apps.get(i)) {
-            unsafe { ShellExecuteW(Some(HWND(h)), w!("open"), &HSTRING::from(format!("shell:AppsFolder\\{}", a.id)), None, None, SW_SHOWNORMAL) };
+            let started = unsafe { ShellExecuteW(Some(HWND(h)), w!("open"), &HSTRING::from(format!("shell:AppsFolder\\{}", a.id)), None, None, SW_SHOWNORMAL) };
+            if started.0 as isize <= 32 { winrust_common::apps::activate(a.id); }
             return true;
         }
         if !(FIRST as i32..=LAST as i32).contains(&id) { return false; }

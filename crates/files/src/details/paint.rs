@@ -172,8 +172,7 @@ pub(super) unsafe fn paint(h: HWND) {
 /// The width (DIP) a drag of the left edge to cursor `cur_x` asks for: it starts from the pane width `start_w` at the
 /// press, grows as the pointer moves left, and stays inside the pane's limits and the file list's minimum width.
 pub(super) unsafe fn dragged_width(h: HWND, start_w: i32, start_x: i32, cur_x: i32) -> i32 {
-    let mut pr: RECT = std::mem::zeroed();
-    GetClientRect(GetParent(h), &mut pr);
+    let pr = crate::split::client(GetParent(h));
     let nav = ui::nav_window() as HWND;
     let mut nw = 0;
     if !nav.is_null() {

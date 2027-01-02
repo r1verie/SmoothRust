@@ -136,6 +136,9 @@ pub enum Slide {
     IconSize,
     WorkAreaGap,
     EdgeGap,
+    ShadowStrength,
+    ShadowSize,
+    ShadowDrop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,16 +177,24 @@ pub enum Act {
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
+    /// Another task manager.
+    ChooseTasks,
     ResetIcon(String),
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    /// Type with the next keyboard layout.
+    NextLayout,
     Folder(os::util::Folder),
     CloseWindow(isize),
     OpenPlayer,
     Media(os::media::Cmd),
+    /// This player comes before all others, or none does.
+    FirstPlayer(String),
+    /// Wait for the new keys of a shortcut, see `State::rebinding`.
+    Rebind(usize),
     Timer(i64),
     /// So many seconds more or less on the timer about to be started.
     TimerPick(i64),
@@ -274,6 +285,8 @@ pub enum Act {
     Autostart(bool),
     /// Copy the program to the user's programs and go on from there, or remove that copy.
     Install(bool),
+    /// All settings as they were at first.
+    Restore,
     /// Be the shell of Windows from the next sign-in on, or not any more.
     Permanent(bool),
     PermanentLater,
@@ -397,6 +410,8 @@ pub struct State {
     pub attention: HashSet<isize>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
+    /// While an icon of the tray is dragged: how they stand at the moment. See `Bar::tray_order`.
+    pub tray_drag: Option<Vec<String>>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
@@ -411,6 +426,10 @@ pub struct State {
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
+    /// The app whose own volume was just changed from its button, how loud it is, and whether it is muted.
+    pub louder: Option<(String, f32, bool)>,
+    /// The player that was just paused, or told to play, in the search. Its line stays and offers the opposite.
+    pub pressed: Option<u64>,
     /// Seconds the timer of the home panel would run.
     pub timer_pick: i64,
     pub timer_exact: bool,
@@ -429,6 +448,8 @@ pub struct State {
     pub gpu_since: i64,
     pub gpu_wakes: u32,
     pub in_use: os::privacy::InUse,
+    /// What is typed with now, if the bar shows it.
+    pub layout: Option<os::layout::Layout>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -489,6 +510,12 @@ pub struct State {
     pub main: isize,
     /// How far from the middle of its screen the pill of a locked bar stands.
     pub held: Vec<(isize, f32)>,
+    /// The screens with a bar, and what they are known by in the settings.
+    pub places: Vec<(isize, String)>,
+    /// The next keys are the new ones for this shortcut: 0 the quick search, 1 the settings, 2 what was copied.
+    pub rebinding: Option<usize>,
+    /// The default settings were asked for once. The second click does it.
+    pub restoring: bool,
     pub autostart: bool,
     pub helper: crate::install::Helper,
     /// This is the copy that `--install` made.
@@ -554,6 +581,7 @@ impl State {
             agents: None,
             tasks: vec![],
             order: vec![],
+            tray_drag: None,
             taskbar_pins: vec![],
             shortcuts: vec![],
             icons: Default::default(),
@@ -565,6 +593,8 @@ impl State {
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
+            louder: None,
+            pressed: None,
             timer_pick: 600,
             timer_exact: false,
             focus_set: false,
@@ -579,6 +609,7 @@ impl State {
             gpu_since: now,
             gpu_wakes: 0,
             in_use: Default::default(),
+            layout: None,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -623,6 +654,9 @@ impl State {
             monitor: 0,
             main: 0,
             held: vec![],
+            places: vec![],
+            rebinding: None,
+            restoring: false,
             autostart: false,
             helper: Default::default(),
             installed: false,
@@ -717,6 +751,53 @@ impl State {
         }
         smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
     }
+    /// Whether an island is shown on a screen, where each has its own.
+    pub fn shows_on(&self, monitor: isize, i: smooth_core::config::Island) -> bool {
+        let b = &self.cfg.bar;
+        if !b.per_screen || !b.all_screens || self.places.len() < 2 {
+            return true;
+        }
+        let on = |p: &(isize, String)| b.without.get(&p.1).is_none_or(|w| !w.contains(&i));
+        // The screen it was on may have been unplugged.
+        let nowhere = i.fixed() && !self.places.iter().any(on);
+        self.places.iter().find(|p| p.0 == monitor).is_none_or(on) || nowhere && self.places[0].0 == monitor
+    }
+    /// What an icon of the tray is called in `Bar::tray_order`. Two of the same program have the same key.
+    pub fn tray_key(&self, i: usize) -> String {
+        let key = &self.tray[i].pin_key;
+        match self.tray[..i].iter().filter(|t| t.pin_key == *key).count() {
+            0 => key.clone(),
+            n => format!("{key}#{n}"),
+        }
+    }
+    /// Put icons of the tray into the order that was chosen for them. Those that were never moved stay as they are, at the end.
+    pub fn sort_tray(&self, icons: &mut [usize]) {
+        let order = self.tray_drag.as_ref().unwrap_or(&self.cfg.bar.tray_order);
+        if !order.is_empty() {
+            icons.sort_by_cached_key(|i| { let k = self.tray_key(*i); order.iter().position(|o| *o == k).unwrap_or(usize::MAX) });
+        }
+    }
+    /// The keys of a shortcut, see `rebinding`.
+    pub fn chord(&self, i: usize) -> String {
+        let g = &self.cfg.general;
+        match ([g.find_chord, g.settings_chord, g.clips_chord, g.snip_chord][i], i, g.settings_key) {
+            (0, 0, _) => "Alt+Space".into(),
+            (0, 1, 0) => smooth_core::i18n::tr("Off").into(),
+            (0, 1, k) => (if k == 1 { "Win+I" } else { "Win+Shift+I" }).into(),
+            (0, 3, _) => "Win+Shift+S".into(),
+            (0, ..) => "Win+V".into(),
+            (c, ..) => os::keys::chord_name(c),
+        }
+    }
+    /// The app of a player, or what it calls itself.
+    pub fn player_name(&self, app: &str) -> String {
+        let file = |p: &str| p.rsplit('\\').next().unwrap_or(p).to_lowercase();
+        let its = |w: &&os::wins::Win| w.aumid.eq_ignore_ascii_case(app) || !w.exe.is_empty() && file(&w.exe) == file(app);
+        match self.wins.iter().find(its).and_then(|w| self.owner.get(&w.hwnd)) {
+            Some(id) => self.app_name(id),
+            None => self.program(app).map_or_else(|| self.app_name(app), |id| self.app_name(&id)),
+        }
+    }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
         let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
@@ -730,6 +811,10 @@ impl State {
     /// Whether the pill of an upright bar lies down over the windows, for something that has to be read.
     pub fn pill_lies(&self) -> bool {
         self.cfg.bar.edge.upright() && self.pill().has_words()
+    }
+    /// Visibility follows playback, independently of what a timer or a notification puts in the pill.
+    pub fn pill_visible(&self) -> bool {
+        !self.cfg.bar.pill_only_playing || self.track.as_ref().is_some_and(|t| t.playing)
     }
     pub fn pill(&self) -> Pill {
         self.pill_of(true)
@@ -822,6 +907,33 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn each_screen_has_islands_of_its_own() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let (pill, cpu) = (Island::Pill, Island::Cpu);
+        let two = ["0,0".to_string(), "-1920,0".to_string()];
+        st.places = vec![(1, two[0].clone()), (2, two[1].clone())];
+        st.cfg.bar.all_screens = true;
+        st.cfg.bar.show_on(&two[1], pill, false, &two);
+        st.cfg.bar.show_on(&two[0], pill, false, &two); // it has to be somewhere
+        for s in &two {
+            st.cfg.bar.show_on(s, cpu, false, &two);
+        }
+        let seen = |st: &State| [1, 2].map(|m| (st.shows_on(m, pill), st.shows_on(m, cpu)));
+        assert_eq!(seen(&st), [(true, true); 2], "off until somebody wants it");
+        st.cfg.bar.per_screen = true;
+        assert_eq!(seen(&st), [(true, false), (false, false)]);
+        // The screen with the pill is gone, another one is there.
+        st.cfg.bar.show_on("0,1080", pill, false, &[two[0].clone(), "0,1080".into()]);
+        st.places = vec![(2, two[1].clone()), (3, "0,1080".into())];
+        assert!(st.shows_on(2, pill) && !st.shows_on(3, pill));
+        st.places.truncate(1);
+        assert!(st.shows_on(2, pill) && st.shows_on(2, cpu), "one screen shows all");
+        let file = std::env::temp_dir().join(format!("smooth-screens-{}.toml", std::process::id()));
+        st.cfg.save(&file).unwrap();
+        assert_eq!(Config::load(&file).bar.without, st.cfg.bar.without);
+        let _ = std::fs::remove_file(file);
+    }
     #[test]
     fn music_can_be_hidden_from_the_pill_without_hiding_the_player() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

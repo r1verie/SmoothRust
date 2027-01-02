@@ -1,7 +1,7 @@
 //! Where the islands go: side by side, the whole row in the middle of the screen. On an upright bar a row is a column,
 //! and what is a width here is a height there.
 
-use crate::config::Edge;
+use crate::config::{Edge, Stand};
 use crate::{rect, Rect};
 
 /// A place as the bar sees it: where along the bar it begins and how long it is, how far from the edge of the screen it
@@ -200,8 +200,58 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
     }
 }
 
+/// Where an island goes that is held with its middle at `x`: which one comes after it, and the part of the bar it stands in.
+/// `line`: what is there, in order, itself included; `free`: from where to where the bar may go.
+/// It changes places as soon as its front has passed the middle of the next one, so a long one need not go all the way.
+pub fn held<K: Copy + PartialEq>(line: &[(K, Seat, Stand)], own: K, x: f32, free: (f32, f32), gap: f32) -> (Option<K>, Stand) {
+    let Some(at) = line.iter().position(|l| l.0 == own) else { return (None, Stand::Row) };
+    let half = line[at].1.len / 2.0;
+    let (front, back) = (x - half, x + half);
+    let mut to = at;
+    while to > 0 && line[to - 1].1.middle() > front {
+        to -= 1;
+    }
+    if to == at {
+        while to + 1 < line.len() && line[to + 1].1.middle() < back {
+            to += 1;
+        }
+    }
+    let next = if to < at { Some(line[to].0) } else { line.get(to + 1).map(|l| l.0) };
+    let others = |s: Stand| line.iter().filter(move |l| l.0 != own && l.2 == s).map(|l| l.1);
+    let first = others(Stand::Start).map(Seat::end).fold(free.0, f32::max);
+    let last = others(Stand::End).map(|s| s.at).fold(free.1, f32::min);
+    // The ends are places of their own only where the row leaves them room. On a full bar it is first or last in the row there.
+    let row = (others(Stand::Row).map(|s| s.at).fold(f32::MAX, f32::min), others(Stand::Row).map(Seat::end).fold(f32::MIN, f32::max));
+    let room = half * 2.0 + gap * 3.0;
+    let stand = if front <= first && row.0 - first >= room {
+        Stand::Start
+    } else if back >= last && last - row.1 >= room {
+        Stand::End
+    } else {
+        Stand::Row
+    };
+    (next, stand)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_held_island_changes_places_soon_and_stays_in_the_row_of_a_full_bar() {
+        // 100 long each, with 10 between, from 200 on
+        let line = |n: usize, from: f32| (0..n).map(|i| (i, Seat { at: from + 110.0 * i as f32, len: 100.0, off: 0.0, deep: 40.0 }, Stand::Row)).collect::<Vec<_>>();
+        let l = line(4, 200.0);
+        let at = |k: usize, x: f32| held(&l, k, x, (12.0, 1000.0), 10.0);
+        assert_eq!(at(1, 360.0), (Some(2), Stand::Row), "not moved");
+        assert_eq!(at(1, 295.0), (Some(0), Stand::Row));
+        assert_eq!(at(1, 425.0), (Some(3), Stand::Row));
+        assert_eq!(at(0, 900.0), (None, Stand::Row));
+        assert_eq!(at(0, 951.0), (None, Stand::End));
+        assert_eq!(at(3, 50.0), (Some(0), Stand::Start));
+        // the same on a bar without room at its ends
+        let l = line(8, 60.0);
+        assert_eq!(held(&l, 7, 50.0, (12.0, 1000.0), 10.0), (Some(0), Stand::Row));
+        assert_eq!(held(&l, 0, 990.0, (12.0, 1000.0), 10.0), (None, Stand::Row));
+    }
     use super::*;
     #[test]
     fn a_locked_row_moves_only_what_is_further_out() {

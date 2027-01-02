@@ -39,13 +39,18 @@ pub struct Fade { from: f32, to: f32, since: Instant }
 impl Fade {
     pub fn new() -> Self { Self { from: 0.0, to: 0.0, since: Instant::now() } }
     pub fn go(&mut self, to: f32) { if self.to != to { *self = Self { from: self.at(), to, since: Instant::now() }; } }
-    pub fn at(&self) -> f32 {
-        if !winrust_common::motion::enabled() { return self.to; }
+    /// How much of its time has passed, from 0 to 1. Without the animations of Windows all of it has, at once.
+    fn passed(&self) -> f32 {
+        if !winrust_common::motion::enabled() { return 1.0; }
         let ms = if self.to > self.from { 170.0 } else { 110.0 };
-        let t = 1.0 - (1.0 - (self.since.elapsed().as_secs_f32() * 1000.0 / ms).min(1.0)).powi(3);
-        self.from + (self.to - self.from) * t
+        (self.since.elapsed().as_secs_f32() * 1000.0 / ms).min(1.0)
     }
-    pub fn done(&self) -> bool { self.at() == self.to }
+    pub fn at(&self) -> f32 {
+        let t = self.passed();
+        if t >= 1.0 { return self.to; }
+        self.from + (self.to - self.from) * (1.0 - (1.0 - t).powi(3))
+    }
+    pub fn done(&self) -> bool { self.from == self.to || self.passed() >= 1.0 }
     pub fn gone(&self) -> bool { self.to == 0.0 && self.done() }
     /// How large it is meanwhile.
     pub fn size(&self) -> f32 { 0.92 + 0.08 * self.at() }
@@ -656,5 +661,12 @@ mod tests {
         assert!(f.done() && f.at() == 1.0 && f.size() == 1.0);
         f.go(0.0);
         assert!(f.at() > 0.1 && !f.gone());
+        // Turned round half way it ends exactly where it should all the same.
+        for at in [0.1f32, 0.3, 0.7, 0.9] {
+            for to in [0.0, 1.0] {
+                let f = Fade { from: at, to, since: Instant::now() - Duration::from_millis(200) };
+                assert!(f.done() && f.at() == to && f.gone() == (to == 0.0));
+            }
+        }
     }
 }

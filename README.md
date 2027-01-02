@@ -65,6 +65,7 @@ It appears on every screen, at any of its four edges, and can hide by itself. Ea
 screen.
 
 **The clock** can show seconds. In *Settings → General*, turn on *Show seconds* for Automatic, 24 h or 12 h.
+Turn on *Use the same style for date and time* to give the date the same weight and colour as the time, including in custom formats.
 To replace the date and time together, enter a *Custom format*. The preview changes as you type. Press Enter to apply it, or clear
 the field to return to the built-in clock.
 
@@ -85,6 +86,9 @@ Use up to 64 characters on one line. A backslash makes the next character litera
 microphone or camera in use, a login code to copy. Click it and it becomes the home panel: a player, timer and focus mode, the last things you copied, files you
 dropped there, to-dos, notifications and a calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
 
+In *Settings → Bar*, turn on *Show the pill only during media playback* to hide it when playback pauses or stops.
+The other islands close the gap. When playback resumes, the pill returns to its saved position.
+
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning of their own (`timer 10`, `yt lo-fi`,
 `gh rust`), and the web. Drop one pinned app on another and they become a folder, which you can name.
 
@@ -95,7 +99,7 @@ dropped there, to-dos, notifications and a calendar. “Dentist at 3 pm tomorrow
 **Search inside files**: type `text:` and a few words in the quick search, in Start or in the file manager, and you get the files that say them, the ones changed
 last first: text and code, PDF, Word, Excel and PowerPoint. `text: invoice *.pdf D:\Work` looks for one type in one folder. Nothing runs in the background for this.
 
-**The explorer** opens with <kbd>Win</kbd>+<kbd>E</kbd> and wherever a folder is opened. It has tabs, a tidy side pane, thumbnails, folder sizes, search, renaming of many
+**The explorer** opens with <kbd>Win</kbd>+<kbd>E</kbd> and wherever a folder is opened. It has tabs, two folders side by side, a tidy side pane, thumbnails, folder sizes, search, renaming of many
 files at once, and undo. <kbd>Space</kbd> shows a look into the selected file, until the next tap or for as long as you hold it: pictures, Photoshop files, and music and videos that play. ZIP, 7z, RAR and TAR archives open
 like folders and are packed and unpacked without another program. The same menu, and pasting, work on the desktop.
 
@@ -178,6 +182,7 @@ show no animations. **16 languages:** English, Čeština, Deutsch, Español, Fra
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | a new window, or close it: *Settings → Bar → Apps* |
+| drop a program on the bar or in Start | pin it there |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | <kbd>Shift</kbd>+right click on a tray icon | pin it, unpin it or end its program |
 

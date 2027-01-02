@@ -96,7 +96,7 @@ impl Stage {
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(windows::Win32::Foundation::HWND(win.0 as _), false)? };
         let all = c.CreateContainerVisual()?;
         target.SetRoot(&all)?;
-        let style = GlassStyle::new(&gfx, if look.is_none_or(|l| l.glass) { Backdrop::Live } else { Backdrop::Solid }, scale, if light { 0.25 } else { 0.45 })?;
+        let style = GlassStyle::new(&gfx, if look.is_none_or(|l| l.glass) { Backdrop::Live } else { Backdrop::Solid }, scale, if light { 0.25 } else { 0.45 }, Default::default())?;
         let glass = Glass::new(&gfx, (mw as f32, mh as f32))?;
         glass.cast(Cast::Panel, 1.0);
         glass.style(&style, &pal, std::time::Duration::ZERO)?;

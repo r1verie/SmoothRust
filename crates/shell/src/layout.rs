@@ -42,7 +42,9 @@ pub fn hold(st: &State, i: Island) -> f32 {
 /// `grown`: an island that has turned into a panel of that size; the others make room for it. On an upright bar they go
 /// from top to bottom.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let order = &st.cfg.bar.in_line();
+    let mut order = st.cfg.bar.in_line();
+    order.retain(|i| st.shows_on(ctx.monitor, *i));
+    let order = &order;
     let edge = st.cfg.bar.edge;
     let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
     let long = |ctx: Ctx, i: Island| match i {
@@ -50,7 +52,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         _ => edge.turn(bar::size(st, sh, ctx, i)).0,
     };
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
+    // A panel opened by a shortcut still needs its place, even when the resting pill is hidden.
+    let show_pill = st.pill_visible() || matches!(grown, Some((Island::Pill, _)));
+    let mut items: Vec<_> = order.iter().copied()
+        .filter(|i| *i != Island::Pill || show_pill)
+        .map(|i| Item { kind: i, w: if i == Island::Apps { 0.0 } else { long(*ctx, i) } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
@@ -135,7 +141,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
     let edge = st.cfg.bar.edge;
-    let inset = f32::from(st.cfg.bar.edge_gap) + if edge.upright() { bar::pill_h(st) } else { bar::pill_height(st) } + gap;
+    let inset = f32::from(st.cfg.bar.edge_gap) + if edge.upright() || !st.pill_visible() { bar::pill_h(st) } else { bar::pill_height(st) } + gap;
     let ((width, height), (len, deep)) = (edge.turn((ctx.w, ctx.h)), edge.turn(size));
     let len = len.min((width - 2.0 * MARGIN).max(1.0));
     let deep = deep.min((height - inset - MARGIN).max(1.0));
@@ -204,6 +210,42 @@ mod tests {
         }
     }
     #[test]
+    fn pill_only_during_playback_leaves_no_gap_and_keeps_panels_accessible() {
+        let sh = shared();
+        for edge in Edge::ALL.iter().copied() {
+            for locked in [false, true] {
+                let (mut ctx, mut st) = screen(1920.0, 1080.0);
+                st.cfg.bar.edge = edge;
+                st.cfg.bar.locked = locked;
+                let order = vec![Island::Status, Island::Pill, Island::Apps];
+                st.cfg.bar.order = order.clone();
+                let visible = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).into_iter().map(|p| p.0).collect::<Vec<_>>();
+                assert_eq!(visible(&st, &mut ctx), order);
+                st.cfg.bar.pill_only_playing = true;
+                st.toast = Some(toast());
+                let row = islands(&st, &sh, &mut ctx, None);
+                assert_eq!(row.iter().map(|p| p.0).collect::<Vec<_>>(), [Island::Status, Island::Apps]);
+                let seat = |r| edge.seat((ctx.w, ctx.h), r);
+                assert_eq!(seat(row[0].1).end() + GAP, seat(row[1].1).at);
+                if !edge.upright() {
+                    let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (440.0, 540.0))));
+                    assert!(open.iter().any(|(i, r)| *i == Island::Pill && r.h == 540.0));
+                }
+                st.toast = None;
+                st.track = Some(smooth_platform::media::Track {
+                    app: "player".into(), title: "Song".into(), artist: String::new(), cover: None,
+                    playing: true, position: 0.0, duration: 60.0, at: std::time::Instant::now(),
+                    can_next: true, can_prev: true, can_seek: true, sources: 1,
+                });
+                assert_eq!(visible(&st, &mut ctx), order);
+                st.track.as_mut().unwrap().playing = false;
+                assert_eq!(visible(&st, &mut ctx), [Island::Status, Island::Apps]);
+                st.cfg.bar.pill_only_playing = false;
+                assert_eq!(visible(&st, &mut ctx), order);
+            }
+        }
+    }
+    #[test]
     fn all_islands_can_have_one_height() {
         let sh = shared();
         for edge in Edge::ALL.iter().copied() {
@@ -223,14 +265,17 @@ mod tests {
         let sh = shared();
         let (mut ctx, mut st) = screen(1366.0, 768.0);
         st.cfg.general.show_seconds = true;
-        for format in ["", "d/m | dddd dd mmmm | HH:nn:ss", "HH:nn:s", "h:nn:ss tt • ddd dd mmm", "yyyy-mm-dd"] {
-            st.cfg.general.clock_format = format.into();
-            st.now = 14 * 3600;
-            let original = islands(&st, &sh, &mut ctx, None);
-            assert!(original.iter().any(|(i, _)| *i == Island::Status));
-            for _ in 1..60 {
-                st.now += 1;
-                assert_eq!(islands(&st, &sh, &mut ctx, None), original, "{format} at {}", st.now);
+        for uniform in [false, true] {
+            st.cfg.general.uniform_clock_style = uniform;
+            for format in ["", "d/m | dddd dd mmmm | HH:nn:ss", "HH:nn:s", "h:nn:ss tt • ddd dd mmm", "yyyy-mm-dd"] {
+                st.cfg.general.clock_format = format.into();
+                st.now = 14 * 3600;
+                let original = islands(&st, &sh, &mut ctx, None);
+                assert!(original.iter().any(|(i, _)| *i == Island::Status));
+                for _ in 1..60 {
+                    st.now += 1;
+                    assert_eq!(islands(&st, &sh, &mut ctx, None), original, "{format} at {}", st.now);
+                }
             }
         }
     }

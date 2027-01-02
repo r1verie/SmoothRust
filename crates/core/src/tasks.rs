@@ -155,11 +155,54 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> V
     out
 }
 
+/// The id under which a dropped program or shortcut is pinned: that of the app if it is in the list, or else its path.
+pub fn id_of(s: &Shortcut, apps: &[(&str, &str)]) -> String {
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    if let Some(a) = apps.iter().find(|a| same(a.0, &s.id)).or_else(|| apps.iter().find(|a| !s.program.is_empty() && same(a.1, &s.program))) {
+        return a.0.to_string();
+    }
+    [&s.program, &s.file, &s.id].into_iter().find(|p| !p.is_empty()).cloned().unwrap_or_default()
+}
+/// Put an app among the pins, or to another place: before `next`, or after all others.
+pub fn put_pin(list: &mut Vec<String>, id: &str, next: Option<&str>) {
+    if next == Some(id) {
+        return;
+    }
+    list.retain(|p| p != id);
+    let at = next.and_then(|n| list.iter().position(|p| p == n)).unwrap_or(list.len());
+    list.insert(at, id.to_string());
+}
+
 /// A window that names itself like a shortcut on the taskbar belongs to that one: it is how the profiles of a browser
 /// stay apart. Apps in the list keep their own names.
 pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &str)]) -> Option<&'a str> {
     let s = shortcuts.iter().find(|s| !aumid.is_empty() && s.id.eq_ignore_ascii_case(aumid))?;
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
+}
+
+#[cfg(test)]
+mod dropped {
+    use super::*;
+    #[test]
+    fn a_dropped_program_is_the_app_that_is_known() {
+        let apps = [("Some.App", "C:\\Apps\\Some.exe"), ("Other!App", "")];
+        let s = |id: &str, program: &str, file: &str| Shortcut { id: id.into(), program: program.into(), file: file.into() };
+        assert_eq!(id_of(&s("c:\\apps\\some.exe", "c:\\apps\\some.exe", "x"), &apps), "Some.App");
+        assert_eq!(id_of(&s("other!app", "", "C:\\Desk\\Other.lnk"), &apps), "Other!App");
+        // Not in the list: the program, and a shortcut with arguments by its file.
+        assert_eq!(id_of(&s("C:\\p.exe", "C:\\p.exe", "C:\\p.exe"), &apps), "C:\\p.exe");
+        assert_eq!(id_of(&s("C:\\p.exe", "", "C:\\Desk\\p.lnk"), &apps), "C:\\Desk\\p.lnk");
+        assert_eq!(id_of(&s("steam://rungameid/7", "", ""), &apps), "steam://rungameid/7");
+    }
+    #[test]
+    fn a_pin_goes_before_the_next() {
+        let mut v: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        put_pin(&mut v, "x", Some("b"));
+        put_pin(&mut v, "a", None);
+        put_pin(&mut v, "c", Some("c"));
+        put_pin(&mut v, "y", Some("not there"));
+        assert_eq!(v, ["x", "b", "c", "a", "y"]);
+    }
 }
 
 #[cfg(test)]

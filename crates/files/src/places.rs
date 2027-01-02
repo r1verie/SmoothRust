@@ -27,6 +27,15 @@ pub(super) fn reload_wall() {
 
 /// What the desktop's timer (7) does, but now.
 pub(super) const DESK_NOW: usize = 70;
+/// Once, a moment after the desktop has come up.
+pub(super) const STAND_INS: usize = 71;
+/// Tells Windows which folders open here when a program wants to show a file in one.
+pub(super) fn stand_ins() {
+    use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
+    let mut dirs: Vec<PathBuf> = [&FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos].iter().filter_map(|id| sh::known_dir(id)).collect();
+    dirs.extend(pins::load(&[]));
+    shellwin::register_resident(&dirs);
+}
 
 /// Is it time to look at the wallpaper, the bin and the switches in Settings again? They change when somebody is at the
 /// computer; otherwise twice a minute is enough. A live wallpaper is looked after all the time.

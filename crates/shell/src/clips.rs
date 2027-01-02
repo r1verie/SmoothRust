@@ -435,6 +435,27 @@ impl App {
             }
         });
         let Ok(bgra) = drawn else { return };
+        self.carry_off(id, load, Bitmap::new(pw, ph, bgra), (w, h), face);
+    }
+    /// Take an app out of Start, to where a shortcut to it is wanted.
+    pub fn take_app(&mut self, app: &str, scale: f32) {
+        // The windows of our own that stand in for those of Windows are no apps to Windows.
+        let id = match crate::parts::IDS.iter().position(|i| *i == app) {
+            Some(part) => crate::parts::stands_for(part, &self.st.apps).map(str::to_string),
+            None => Some(app.to_string()),
+        };
+        let Some(id) = id else { return };
+        const SIZE: f32 = 56.0;
+        let px = (SIZE * scale).ceil() as u32;
+        let (st, monitor) = (&self.st, self.st.monitor);
+        let tile = smooth_core::start::Tile::App(app.into());
+        let drawn = self.gfx.offscreen(px, px, scale, |p| crate::views::start::drag_icon(&Ui::new(p, st, crate::ui::Ctx { apps: 0, monitor, w: SIZE, h: SIZE }), &tile));
+        let Ok(bgra) = drawn else { return };
+        let name = self.st.app_name(app);
+        // Nothing of the stash has this number.
+        self.carry_off(u64::MAX, Load::App(id, name), Bitmap::new(px, px, bgra), (SIZE, SIZE), None);
+    }
+    fn carry_off(&mut self, id: u64, load: Load, look: Rc<Bitmap>, size: (f32, f32), face: Option<Rc<Bitmap>>) {
         win::capture(None);
         // Back to the program the user came from, which is often where it goes.
         self.close(true);
@@ -444,7 +465,7 @@ impl App {
             self.stop_flight();
             self.dirty |= topic::PILL;
         }
-        self.taking = Some(Taking { id, look: Bitmap::new(pw, ph, bgra), size: (w, h), face, at: self.pointer(), when: Instant::now(), speed: 0.0, lean: 0.0 });
+        self.taking = Some(Taking { id, look, size, face, at: self.pointer(), when: Instant::now(), speed: 0.0, lean: 0.0 });
         self.aside();
         self.hang();
         if self.run.hands_off || !take::start(&self.link, load) {

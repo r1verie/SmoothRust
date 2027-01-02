@@ -13,21 +13,24 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// A picture. Blocks, so call it on its own thread.
-pub fn file() -> Option<String> {
-    ask(Some(w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp")), false)
+pub fn picture() -> Option<String> {
+    ask(Some((tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"))), false)
+}
+pub fn program() -> Option<String> {
+    ask(Some((tr("App"), w!("*.exe"))), false)
 }
 /// A folder, or any file. Blocks too.
 pub fn any(folder: bool) -> Option<String> {
     ask(None, folder)
 }
-fn ask(pictures: Option<PCWSTR>, folder: bool) -> Option<String> {
+fn ask(kind: Option<(&str, PCWSTR)>, folder: bool) -> Option<String> {
     unsafe {
         CoUninitialize();
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let name = HSTRING::from(tr("Picture"));
-        if let Some(spec) = pictures {
-            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: spec }]).ok()?;
+        if let Some((name, endings)) = kind {
+            let name = HSTRING::from(name);
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: endings }]).ok()?;
         }
         if folder {
             d.SetOptions(d.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
@@ -79,7 +82,13 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 unsafe extern "system" fn keys(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 && (*(l.0 as *const KBDLLHOOKSTRUCT)).vkCode == VK_ESCAPE.0 as u32 {
-            return finish(DROPPED);
+            // Until it is let go: the window that has the keyboard is to hear nothing of it.
+            if matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+                let _ = STATE.compare_exchange(LOOKING, DROPPED, SeqCst, SeqCst);
+            } else if STATE.load(SeqCst) != LOOKING {
+                PostQuitMessage(0);
+            }
+            return LRESULT(1);
         }
         CallNextHookEx(None, code, w, l)
     }

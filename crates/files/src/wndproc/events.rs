@@ -5,7 +5,9 @@ use super::*;
 pub(crate) unsafe fn dispatch_loop_key(msg: &MSG, list: HWND) -> bool {
     if desk() && look::open() && msg.message == WM_KEYDOWN && msg.wParam == 0x1b { look::close(); return true; }
     if desk() && desk::context_key(msg) { return true; }
-    if desk() && !list.is_null() && (msg.hwnd == list || msg.hwnd == GetAncestor(list, GA_ROOT)) {
+    // Windows would ask the window around us to close.
+    if msg.message == WM_SYSKEYDOWN && msg.wParam == 0x73 /* VK_F4 */ && !desk::under::inside().is_null() { power::ask(); return true; }
+    if desk() && !list.is_null() && (msg.hwnd == list || msg.hwnd == split::root(list)) {
         use winrust_common::shortcuts::{Action, current_mods, get};
         if matches!(msg.message, WM_KEYUP | WM_SYSKEYUP) && (msg.wParam == 0x20 /* VK_SPACE */ || get(Action::ExplorerQuickLook).matches(current_mods(), msg.wParam as u32)) {
             look::key_up();
@@ -14,7 +16,7 @@ pub(crate) unsafe fn dispatch_loop_key(msg: &MSG, list: HWND) -> bool {
         if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) && get(Action::ExplorerQuickLook).matches(current_mods(), msg.wParam as u32) {
             if msg.lParam & (1 << 30) == 0 {
                 if let Some(path) = selected().2.first() {
-                    look::show(GetAncestor(list, GA_ROOT), path);
+                    look::show(split::root(list), path);
                 }
             }
             return true;
@@ -30,7 +32,7 @@ pub(crate) unsafe fn dispatch_loop_key(msg: &MSG, list: HWND) -> bool {
             a.tool() == winrust_common::shortcuts::Tool::Explorer
                 && winrust_common::shortcuts::get(a).matches(winrust_common::shortcuts::MOD_SHIFT, 0x79)
         });
-        let root = GetAncestor(msg.hwnd, GA_ROOT);
+        let root = split::root(msg.hwnd);
         if mods == winrust_common::shortcuts::MOD_SHIFT && shift_f10_free && (msg.hwnd == list || msg.hwnd == root) {
             keyboard_menu(root, list);
             return true;
@@ -38,14 +40,14 @@ pub(crate) unsafe fn dispatch_loop_key(msg: &MSG, list: HWND) -> bool {
     }
     if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && msg.hwnd == list {
         let mods = winrust_common::shortcuts::current_mods();
-        if handlers::handle_list_key(GetAncestor(msg.hwnd, GA_ROOT), msg.wParam as u32, mods) {
+        if handlers::handle_list_key(split::root(msg.hwnd), msg.wParam as u32, mods) {
             return true;
         }
         if msg.message == WM_SYSKEYDOWN && !desk() && msg.wParam == 0x26 {
             use winrust_common::shortcuts::{ALL, get, Action, Tool, MOD_ALT};
             let alt_up_free = !ALL.iter().any(|&a| a.tool() == Tool::Explorer && get(a).matches(MOD_ALT, 0x26));
             if !get(Action::ExplorerParent).is_none() && mods == MOD_ALT && alt_up_free {
-                PostMessageW(GetAncestor(msg.hwnd, GA_ROOT), WM_NAV, 4, 0);
+                PostMessageW(split::root(msg.hwnd), WM_NAV, 4, 0);
                 return true;
             }
         }
@@ -68,7 +70,7 @@ pub(crate) unsafe fn dispatch_loop_key(msg: &MSG, list: HWND) -> bool {
         } else {
             0
         };
-        if act != 0 { PostMessageW(GetAncestor(msg.hwnd, GA_ROOT), WM_NAV, act, 0); return true; }
+        if act != 0 { PostMessageW(split::root(msg.hwnd), WM_NAV, act, 0); return true; }
     }
     false
 }
@@ -133,6 +135,11 @@ pub(super) unsafe fn on_dirsize(h: HWND, wp: WPARAM) -> LRESULT {
 
 pub(super) unsafe fn on_go(h: HWND, wp: WPARAM) -> LRESULT {
     let (edit, list) = ST.with_borrow(|st| (st.edit, st.list));
+    if crate::finding::end_filter() {
+        if wp == 27 || GetWindowTextLengthW(edit) == 0 { load(h, cur_dir()); }
+        SetFocus(list);
+        return 0;
+    }
     if wp == 13 {
         let mut buf = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
         let n = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32) as usize;
@@ -201,7 +208,8 @@ pub(super) unsafe fn on_timer(h: HWND, wp: WPARAM) -> Option<LRESULT> {
             }
             9 => { KillTimer(h, 9); desk::check_live(h, ST.with_borrow(|st| st.list)); return Some(0); }
             w if w == classic::TIMER => { if !classic::tick() { KillTimer(h, classic::TIMER); } return Some(0); }
-            7 if !desk_look() => return Some(0),
+            STAND_INS => { KillTimer(h, STAND_INS); stand_ins(); }
+            7 if { desk::under::check(h); !desk_look() } => return Some(0),
             7 | DESK_NOW => {
                 follow_wallpaper(h);
                 let list = ST.with_borrow(|st| st.list);

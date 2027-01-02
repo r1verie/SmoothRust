@@ -12,21 +12,21 @@ const ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
 /// So that they do not all fight for the disk at once.
 const PAUSE: Duration = Duration::from_millis(100);
 /// The bar and the desktop are ready to use before anything else is started.
-const SETTLE: Duration = Duration::from_millis(1500);
+const SETTLE: Duration = Duration::from_millis(800);
 /// As long as that a program waits for the ones before it, while they keep the processor busy.
-const PATIENCE: Duration = Duration::from_millis(1500);
+const PATIENCE: Duration = Duration::from_millis(1200);
 /// So much of all processors is busy, at most, when the next one is started.
-const BUSY: f64 = 0.6;
+const BUSY: f64 = 0.7;
 
 /// All the time the processors have had so far, and how much of it they had nothing to do.
-fn times() -> Option<(u64, u64)> {
+pub fn times() -> Option<(u64, u64)> {
     use windows::Win32::{Foundation::FILETIME, System::Threading::GetSystemTimes};
     let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
     unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
     let n = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
     Some((n(kernel) + n(user), n(idle))) // the kernel's time has the idle one in it
 }
-fn load(a: (u64, u64), b: (u64, u64)) -> f64 {
+pub fn load(a: (u64, u64), b: (u64, u64)) -> f64 {
     let all = b.0.saturating_sub(a.0);
     if all == 0 { 0.0 } else { 1.0 - b.1.saturating_sub(a.1) as f64 / all as f64 }
 }

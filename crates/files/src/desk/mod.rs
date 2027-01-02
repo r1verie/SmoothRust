@@ -353,6 +353,7 @@ pub(crate) mod autosort;
 mod drag;
 mod place;
 mod wallpaper;
+pub(crate) mod under;
 mod wallpaper_we;
 mod windows_layout;
 pub use drag::{drag_end, drag_icon, drag_preview_begin, drag_start, dragging, dropped_here, forget_if_cancelled};

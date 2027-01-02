@@ -160,7 +160,7 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
         // what is in it keeps its size while the tab opens
         let whole = rc(t.left, t.top, t.left + whole.right - whole.left, t.bottom);
         let by = whole.left - l.tabs[i].left;
-        let close = if labels.len() > 1 && l.close[i].right > 0 { rc(l.close[i].left + by, l.close[i].top, l.close[i].right + by, l.close[i].bottom) } else { rc(0, 0, 0, 0) };
+        let close = if (labels.len() > 1 || crate::split::on()) && l.close[i].right > 0 { rc(l.close[i].left + by, l.close[i].top, l.close[i].right + by, l.close[i].bottom) } else { rc(0, 0, 0, 0) };
         let (text_r, has_spot) = tab_caption(whole, close, colors[i].is_some());
         if has_spot { if let Some(c) = colors[i] { spot(dc, t.left + sc(16), (t.top + t.bottom) / 2, c); } }
         if text_r.right > text_r.left { clipped(dc, *t, || text(dc, &labels[i], text_r, mix(pal().dim, pal().text, ta.max(th)), DT_LEFT)); }

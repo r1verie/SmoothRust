@@ -119,6 +119,8 @@ pub struct Spot {
     pub role: Role,
     /// Corner radius of the hover highlight; `None`: no highlight.
     pub glow: Option<f32>,
+    /// Its shape is painted too, and does not move: then the highlight lies exactly on that.
+    pub solid: bool,
     /// A slider's value.
     pub value: f32,
     /// Shown in a bubble while hovering.
@@ -129,6 +131,13 @@ pub struct Spot {
     pub take: Option<u64>,
     /// The sprite that gives way when this is pressed.
     pub pic: Option<String>,
+}
+
+impl Spot {
+    /// Where its highlight goes, in pixels: on whole ones, unless what it lies on is not.
+    pub fn frame(&self, k: f32) -> Rect {
+        if self.solid { self.r.scale(k) } else { crate::surface::px(self.r, k) }
+    }
 }
 
 /// A picture that keeps its identity between redraws, so it can glide to its new place.
@@ -181,6 +190,8 @@ pub struct Out {
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
+    /// What is selected, where no frame says so.
+    pub chosen: Option<Rect>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
     /// The places of the pins in Start, while one of them is being moved too.
@@ -248,6 +259,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
         let glow = if self.bar { glow.min(r.w.min(r.h) / 2.0) * smooth_compose::painter::corners() } else { smooth_compose::painter::rounded(r, glow) };
+        let solid = !self.bar && self.p.boxed(r);
         self.out.spots.push(Spot {
             r,
             act,
@@ -256,6 +268,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             detail: String::new(),
             role: Role::Button,
             glow: Some(glow),
+            solid,
             value: 0.0,
             tip: None,
             drag: None,
@@ -383,7 +396,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let shift = (caret - a.w + 4.0).max(0.0);
         // The letter that was just typed is left to the compositor, which lets it fade in.
         let new = self.st.typed.filter(|t| on && t.0 == f && shift == 0.0 && preedit.is_none() && marked.is_none() && t.1 + 1 == shown.chars().count());
-        let new = new.map(|(_, from, id)| (x(from), id));
+        let new = new.map(|(_, from, id)| (x(from), x(from + 1), id));
         self.out.edits.push((f, rect(a.x - shift, a.y, a.w + shift, a.h), size));
         self.p.clip(a.inset(-1.0, 0.0));
         if let Some((l, r)) = marked.filter(|_| on) {
@@ -391,10 +404,10 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         if !shown.is_empty() {
             let all = rect(a.x - shift, a.y, a.w + shift + 1000.0, a.h);
-            if let Some((before, id)) = new {
+            if let Some((before, end, id)) = new {
                 self.p.unclip();
                 self.p.clip(rect(a.x - 1.0, a.y, before + 1.0, a.h));
-                self.out.letter = Some(Letter { id, text: shown.clone(), at: rect(a.x + before, a.y, caret - before + 2.0, a.h), before, style: Self::style(size, 400, self.c.text, Align::Left) });
+                self.out.letter = Some(Letter { id, text: shown.clone(), at: rect(a.x + before, a.y, end - before + 2.0, a.h), before, style: Self::style(size, 400, self.c.text, Align::Left) });
             }
             self.text(&shown, all, size, 400, self.c.text);
         }

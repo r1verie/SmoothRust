@@ -66,16 +66,25 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     // over another explorer window? then that window shows the gap and takes the tab on release
                     let mut sp = POINT { x, y };
                     ClientToScreen(h, &mut sp);
-                    let hit = other_explorer_at(sp, GetAncestor(h, GA_ROOT));
+                    let hit = other_explorer_at(sp, crate::split::root(h));
                     if hit != d.target {
                         send_tab_leave(d.target);
                         d.target = ptr::null_mut();
                     }
                     if !hit.is_null() && send_tab_hover(hit, sp).is_some() { d.target = hit; }
                     TABDRAG.set(Some(d));
+                    let side = if d.target.is_null() { crate::split::side(sp) } else { None };
+                    crate::split::shade(side);
                     if d.outside {
                         if !d.target.is_null() {
                             let hint = t!("Отпустите, чтобы перенести в это окно", "Release to move to this window", ar: "أفلت للنقل إلى هذه النافذة", ja: "離すとこのウィンドウに移動します", pt: "Solte para mover para esta janela", zh: "松开以移动到该窗口", es: "Suelta para mover a esta ventana", de: "Loslassen, um in dieses Fenster zu verschieben", fr: "Relâchez pour déplacer dans cette fenêtre", tr: "Bırakınca bu pencereye taşınır", tw: "放開即可移到此視窗", ko: "놓으면 이 창으로 이동합니다", uk: "Відпустіть, щоб перемістити в це вікно", pl: "Upuść, aby przenieść do tego okna");
+                            show_drag_hint(h, x, y, hint);
+                        } else if let Some(right) = side {
+                            let hint = if right {
+                                t!("Отпустите, чтобы открыть справа", "Release to open on the right", ar: "أفلت للفتح على اليمين", ja: "離すと右側に開きます", pt: "Solte para abrir à direita", zh: "松开以在右侧打开", es: "Suelta para abrir a la derecha", de: "Loslassen, um rechts zu öffnen", fr: "Relâchez pour ouvrir à droite", tr: "Bırakınca sağda açılır", tw: "放開即可在右側開啟", ko: "놓으면 오른쪽에서 열립니다", uk: "Відпустіть, щоб відкрити праворуч", pl: "Upuść, aby otworzyć po prawej")
+                            } else {
+                                t!("Отпустите, чтобы открыть слева", "Release to open on the left", ar: "أفلت للفتح على اليسار", ja: "離すと左側に開きます", pt: "Solte para abrir à esquerda", zh: "松开以在左侧打开", es: "Suelta para abrir a la izquierda", de: "Loslassen, um links zu öffnen", fr: "Relâchez pour ouvrir à gauche", tr: "Bırakınca solda açılır", tw: "放開即可在左側開啟", ko: "놓으면 왼쪽에서 열립니다", uk: "Відпустіть, щоб відкрити ліворуч", pl: "Upuść, aby otworzyć po lewej")
+                            };
                             show_drag_hint(h, x, y, hint);
                         } else if l.tabs.len() > 1 {
                             let hint = t!("Отпустите, чтобы открыть в новом окне", "Release to open in a new window", ar: "أفلت للفتح في نافذة جديدة", ja: "離すと新しいウィンドウで開きます", pt: "Solte para abrir em uma nova janela", zh: "松开以在新窗口中打开", es: "Suelta para abrir en una ventana nueva", de: "Loslassen, um in einem neuen Fenster zu öffnen", fr: "Relâchez pour ouvrir dans une nouvelle fenêtre", tr: "Bırakınca yeni bir pencerede açılır", tw: "放開即可在新視窗中開啟", ko: "놓으면 새 창에서 열립니다", uk: "Відпустіть, щоб відкрити в новому вікні", pl: "Upuść, aby otworzyć w nowym oknie");
@@ -181,6 +190,7 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 if GetCapture() == h { ReleaseCapture(); }
                 HOT.set(NONE);
                 hide_tip(h);
+                crate::split::shade(None);
                 InvalidateRect(h, ptr::null(), 0);
                 if !d.moved { return 0; }
                 if !d.target.is_null() {
@@ -202,7 +212,11 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let mut cr: RECT = std::mem::zeroed();
                 GetClientRect(h, &mut cr);
                 let outside = x < 0 || x >= cr.right || y < 0 || y >= sc(40);
-                if outside {
+                let mut sp = POINT { x, y };
+                ClientToScreen(h, &mut sp);
+                if let Some(right) = crate::split::side(sp) {
+                    PostMessageW(GetParent(h), WM_UI, 31, (d.from | (right as usize) << 16) as isize);
+                } else if outside {
                     // pulled out of the tab bar: the tab opens in a new explorer window
                     if l.tabs.len() > 1 { PostMessageW(GetParent(h), WM_UI, 28, d.from as isize); }
                 } else {
@@ -217,6 +231,7 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             if let Some(d) = TABDRAG.take() {
                 send_tab_leave(d.target);
                 hide_tip(h);
+                crate::split::shade(None);
                 InvalidateRect(h, ptr::null(), 0);
             }
             return 0;

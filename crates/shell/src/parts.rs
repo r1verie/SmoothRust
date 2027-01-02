@@ -118,12 +118,22 @@ pub fn launch(id: &str) {
 pub fn asked(option: &str) -> Option<&'static str> {
     PARTS.into_iter().find(|p| *p == option)
 }
+/// The task manager that was chosen in the settings, if it can take the place of ours. That of Windows cannot: Windows would
+/// start us again for it.
+pub fn chosen(exe: &str) -> Option<String> {
+    let exe = util::expand(exe.trim().trim_matches('"'));
+    let itself = exe.rsplit(['\\', '/']).next().is_some_and(|f| f.eq_ignore_ascii_case("taskmgr.exe"));
+    (!itself && std::path::Path::new(&exe).is_file()).then_some(exe)
+}
 /// Be one of them until it ends.
 pub fn be(part: &'static str) {
+    // Whoever asks for the task manager comes through here: the keys, the menus, and Windows itself.
+    if part == TASKS && chosen(&Config::load(&util::data_dir().join("config.toml")).general.tasks_exe).is_some_and(|exe| util::run(&exe, "", false)) {
+        return;
+    }
     launch::set_mode(part);
     if shell::active() && std::env::args().any(|a| a == "--desktop") {
-        winrust_common::stages::keep(crate::wrapper::log());
-        winrust_common::stages::done("begun");
+        crate::gentle::hurry();
     }
     home::set(util::data_dir().join("apps"));
     home::set_look(look);
@@ -204,6 +214,8 @@ fn look() -> home::Look {
         glass: sys.transparency && cfg.look.glass != smooth_core::config::Glass::Solid,
         tint: cfg.look.tint,
         square: square(&cfg.look),
+        typing_filters: cfg.general.typing_filters,
+        flies: cfg.look.genie,
         lang: Lang::parse(smooth_core::i18n::resolve(&cfg.general.language, sys.language)),
     }
 }
@@ -612,6 +624,15 @@ mod tests {
             util::reg_delete_tree(HKEY_CURRENT_USER, &key(&k));
         }
         assert_eq!((after.as_deref(), careful.as_deref()), (Some("old.exe \"%1\""), Some("")));
+    }
+    #[test]
+    fn another_task_manager_has_to_be_there_and_not_that_of_windows() {
+        let me = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        assert_eq!(chosen(&format!(" \"{me}\" ")), Some(me));
+        assert_eq!(chosen(r"%SystemRoot%\System32\charmap.exe").map(|p| p.to_lowercase().ends_with(r"\system32\charmap.exe")), Some(true));
+        for no in ["", r"C:\Nowhere\Tasks.exe", r"%SystemRoot%\System32\Taskmgr.exe", r"%SystemRoot%\System32"] {
+            assert_eq!(chosen(no), None, "{no}");
+        }
     }
     #[test]
     fn folders_come_back() {

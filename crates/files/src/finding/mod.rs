@@ -90,6 +90,33 @@ fn search_title(q: &str, n: usize, where_: &str, more: &str, live: bool) -> Stri
     }
 }
 
+thread_local! {
+    /// The folder that is being filtered while somebody types, with all of its rows.
+    static FILTER: std::cell::RefCell<Option<(PathBuf, Vec<Row>)>> = const { std::cell::RefCell::new(None) };
+}
+/// Does typing in a folder filter it?
+pub(crate) fn typing_filters() -> bool { winrust_common::home::look().is_some_and(|l| l.typing_filters) }
+pub(crate) fn begin_filter() {
+    FILTER.with_borrow_mut(|f| *f = Some((cur_dir(), ST.with_borrow(|st| st.rows.iter().filter(|r| !r.hdr).cloned().collect()))));
+}
+pub(crate) fn filtering() -> bool { FILTER.with_borrow(|f| f.is_some()) }
+pub(crate) fn end_filter() -> bool { FILTER.take().is_some() }
+fn matches(name: &str, needle: &str) -> bool { name.to_lowercase().contains(needle) }
+pub(crate) fn filter_here(h: HWND, q: &str) {
+    let dir = cur_dir();
+    let needle = q.to_lowercase();
+    let rows = FILTER.with_borrow(|f| {
+        let (root, rows) = f.as_ref()?;
+        if *root != dir { return None; }
+        Some(rows.iter().filter(|r| matches(&r.name, &needle)).cloned().map(|mut r| {
+            r.name = root.join(&r.name).to_string_lossy().into_owned();
+            r.thumb = -2;
+            r.grp = -1;
+            r
+        }).collect())
+    });
+    if let Some(rows) = rows { prepare_search_list(h, q, rows, "", "", false); }
+}
 fn prepare_search_list(h: HWND, q: &str, rows: Vec<Row>, where_: &str, more: &str, live: bool) {
     SEARCH_LIVE.store(live, Relaxed);
     ui::set_search(Some(q.to_string()));

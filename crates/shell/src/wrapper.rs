@@ -10,7 +10,7 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
-use winrust_common::stages;
+use winrust_common::log;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::*;
@@ -93,7 +93,7 @@ pub fn log() -> std::path::PathBuf {
     util::data_dir().join("shell.log")
 }
 pub fn note(what: &str) {
-    stages::note(&log(), &format!("{} {what}", util::local_now()));
+    log::note(&self::log(), &format!("{} {what}", util::local_now()));
 }
 
 /// Windows starts us here at every sign-in.
@@ -192,9 +192,10 @@ fn run() -> Why {
             return Why::Slow;
         }
     }
-    note(&format!("up after {} ms, {} ms after the shell was started", began.elapsed().as_millis(), stages::since_start()));
-    if let Some(me) = std::env::current_exe().ok().filter(|_| !DRY) {
-        let _ = Command::new(me).arg(crate::autostart::FLAG).creation_flags(DETACHED_PROCESS.0).spawn();
+    note("up");
+    // Not this copy, which updates do not reach.
+    if !DRY {
+        let _ = Command::new(&exe).arg(crate::autostart::FLAG).creation_flags(DETACHED_PROCESS.0).spawn();
     }
     if trial == permanent::Trial::New {
         safety::question(|| leave(Why::No));

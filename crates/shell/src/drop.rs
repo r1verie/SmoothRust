@@ -18,6 +18,8 @@ struct Target {
     win: isize,
     /// Whether there is anything we can keep in what is being dragged.
     good: Cell<bool>,
+    /// Whether it is a program or a shortcut.
+    app: Cell<bool>,
     /// Draws the dragged picture under the pointer, as Explorer does.
     helper: Option<IDropTargetHelper>,
     source: RefCell<Option<IDataObject>>,
@@ -93,6 +95,7 @@ impl IDropTarget_Impl for Target_Impl {
         unsafe {
             let ok = !crate::take::OURS.load(Relaxed) && d.as_ref().is_some_and(|d| [CF_HDROP, CF_UNICODETEXT].iter().any(|f| d.QueryGetData(&format(*f)).is_ok()));
             self.good.set(ok);
+            self.app.set(ok && d.as_ref().is_some_and(|d| files(d).iter().any(|f| smooth_platform::apps::may_start(f))));
             self.clear_picture();
             if ok { self.source.replace(d.as_ref().cloned()); }
             *out = self.effect();
@@ -102,7 +105,7 @@ impl IDropTarget_Impl for Target_Impl {
         }
         if self.good.get() {
             self.raise_picture();
-            push(Ev::Drag(self.win, Some((pt.x, pt.y))));
+            push(Ev::Drag(self.win, Some((pt.x, pt.y)), self.app.get()));
         }
         Ok(())
     }
@@ -115,7 +118,7 @@ impl IDropTarget_Impl for Target_Impl {
         }
         if self.good.get() {
             self.raise_picture();
-            push(Ev::Drag(self.win, Some((pt.x, pt.y))));
+            push(Ev::Drag(self.win, Some((pt.x, pt.y)), self.app.get()));
         }
         Ok(())
     }
@@ -127,7 +130,7 @@ impl IDropTarget_Impl for Target_Impl {
             }
         }
         if self.good.get() {
-            push(Ev::Drag(self.win, None));
+            push(Ev::Drag(self.win, None, false));
         }
         Ok(())
     }
@@ -152,7 +155,7 @@ impl IDropTarget_Impl for Target_Impl {
 pub fn accept(win: isize) {
     unsafe {
         let helper = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
-        let t: IDropTarget = Target { win, good: Cell::new(false), helper, source: RefCell::new(None), picture: Cell::new(0) }.into();
+        let t: IDropTarget = Target { win, good: Cell::new(false), app: Cell::new(false), helper, source: RefCell::new(None), picture: Cell::new(0) }.into();
         let _ = RegisterDragDrop(hwnd(win), &t);
     }
 }

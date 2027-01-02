@@ -26,6 +26,7 @@ thread_local! {
     static ASKED: Cell<usize> = const { Cell::new(0) }; // counts requests: a late picture of an earlier one is dropped
     static FADE: Cell<Option<Fade>> = const { Cell::new(None) };
     static FULL: Cell<(i32, i32)> = const { Cell::new((0, 0)) }; // its size once it has grown
+    static LAST: Cell<(i32, i32)> = const { Cell::new((0, 0)) }; // where the pointer was while it was still wanted
     static BMP: Cell<isize> = const { Cell::new(0) };
     static OFF_CACHE: Cell<Option<(Instant, bool)>> = const { Cell::new(None) };
 }
@@ -82,7 +83,14 @@ unsafe fn fade(to: f32) {
     let mut f = FADE.get().unwrap_or_else(Fade::new);
     f.go(to);
     FADE.set(Some(f));
-    if !f.gone() { winrust_common::frames::next(POPUP.get() as HWND, 4); }
+    // Without the animations of Windows it is gone at once, and no frame comes that would take it away (#76).
+    if f.gone() { put_away(POPUP.get() as HWND) } else { winrust_common::frames::next(POPUP.get() as HWND, 4) }
+}
+
+unsafe fn put_away(popup: HWND) {
+    ShowWindow(popup, SW_HIDE);
+    let old = BMP.replace(0);
+    if old != 0 { DeleteObject(old as _); }
 }
 
 unsafe fn row_at(list: HWND) -> isize {
@@ -97,8 +105,9 @@ unsafe fn follow() {
     if popup.is_null() || IsWindowVisible(popup) == 0 {
         return;
     }
-    let mut c = POINT { x: 0, y: 0 };
-    GetCursorPos(&mut c);
+    // On its way out it stays where it was: it goes nowhere the pointer goes.
+    let mut c = POINT { x: LAST.get().0, y: LAST.get().1 };
+    if ROW.get() >= 0 && GetCursorPos(&mut c) != 0 { LAST.set((c.x, c.y)); }
     let mut mi: MONITORINFO = std::mem::zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
     GetMonitorInfoW(MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST), &mut mi);
@@ -173,7 +182,7 @@ unsafe fn show(list: HWND, bmp: isize) {
     FULL.set((bm.bmWidth, bm.bmHeight));
     FADE.set(Some(Fade::new()));
     fade(1.0);
-    SetLayeredWindowAttributes(popup, 0, 0, LWA_ALPHA);
+    SetLayeredWindowAttributes(popup, 0, (FADE.get().map_or(1.0, |f| f.at()) * 255.0) as u8, LWA_ALPHA);
     ShowWindow(popup, SW_SHOWNOACTIVATE);
     InvalidateRect(popup, ptr::null(), 0);
     follow();
@@ -183,9 +192,7 @@ unsafe extern "system" fn popup_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
     if m == WM_TIMER && wp == 4 {
         let Some(f) = FADE.get() else { return 0 };
         if f.gone() {
-            ShowWindow(h, SW_HIDE);
-            let old = BMP.replace(0);
-            if old != 0 { DeleteObject(old as _); }
+            put_away(h);
             return 0;
         }
         SetLayeredWindowAttributes(h, 0, (f.at() * 255.0) as u8, LWA_ALPHA);
@@ -256,6 +263,32 @@ mod tests {
         assert_eq!(place((100, 100), (400, 300), a), (120, 120));
         assert_eq!(place((900, 700), (400, 300), a), (480, 380)); // flips to the other side of the pointer
         assert_eq!(place((10, 10), (2000, 2000), a), (0, 0));
+    }
+
+    #[test]
+    fn it_is_gone_at_once_without_animations() {
+        use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, CreateDesktopW, SetThreadDesktop};
+        std::thread::spawn(|| unsafe {
+            let d = CreateDesktopW(crate::w("smooth-test-preview").as_ptr(), ptr::null(), ptr::null(), 0, 0x1000_0000, ptr::null());
+            assert!(!d.is_null() && SetThreadDesktop(d) != 0);
+            let popup = CreateWindowExW(0, crate::w("STATIC").as_ptr(), ptr::null(), WS_POPUP | WS_VISIBLE, 5, 5, 40, 40, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null());
+            POPUP.set(popup as isize);
+            ROW.set(3);
+            BMP.set(CreateBitmap(4, 4, 1, 32, ptr::null()) as isize);
+            // Nothing left to fade, as it always is when Windows shows no animations.
+            FADE.set(Some(Fade::new()));
+            hide();
+            assert!(IsWindowVisible(popup) == 0 && BMP.get() == 0 && ROW.get() == -1);
+            // On its way out it does not go after the pointer.
+            ShowWindow(popup, SW_SHOWNOACTIVATE);
+            FULL.set((40, 40));
+            LAST.set((100, 100));
+            follow();
+            assert_eq!(LAST.get(), (100, 100));
+            POPUP.set(0);
+            DestroyWindow(popup);
+            CloseDesktop(d);
+        }).join().unwrap();
     }
 
     #[test]

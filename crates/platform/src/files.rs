@@ -1,4 +1,5 @@
 //! Finding files through the index Windows already keeps. Nothing is indexed here.
+use smooth_core::search::Only;
 use std::cmp::Reverse;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::os::windows::fs::MetadataExt;
@@ -18,8 +19,8 @@ pub struct Hit {
 }
 
 /// Files and folders under the user's profile whose name contains every word of `query`.
-pub fn search(query: &str, max: usize) -> Result<Vec<Hit>> {
-    let Some((home, names)) = home().zip(names(query)) else { return Ok(vec![]) };
+pub fn search(only: &Only, query: &str, max: usize) -> Result<Vec<Hit>> {
+    let Some((home, names)) = home().zip(names(only, query)) else { return Ok(vec![]) };
     find(&home, &names, max)
 }
 
@@ -132,9 +133,10 @@ fn rank(name: &str, query: &str, words: &[String]) -> u8 {
         3
     }
 }
-fn pick(list: impl BufRead, query: &str, max: usize) -> Vec<Hit> {
+fn pick(list: impl BufRead, only: &Only, query: &str, max: usize) -> Vec<Hit> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    if words.is_empty() {
+    // Without a word: the latest of that kind.
+    if words.is_empty() && *only == Only::All {
         return vec![];
     }
     let query = words.join(" ");
@@ -154,7 +156,7 @@ fn pick(list: impl BufRead, query: &str, max: usize) -> Vec<Hit> {
         let Some((head, name)) = l.split_once('\t') else { continue };
         lower.clear();
         lower.extend(name.chars().flat_map(char::to_lowercase));
-        if !words.iter().all(|w| lower.contains(w)) {
+        if !words.iter().all(|w| lower.contains(w)) || !only.fits(&lower, head.starts_with('d')) {
             continue;
         }
         let key = (rank(&lower, &query, &words), Reverse(head.get(1..).and_then(|t| t.parse().ok()).unwrap_or(0)));
@@ -166,16 +168,24 @@ fn pick(list: impl BufRead, query: &str, max: usize) -> Vec<Hit> {
     }
     found.into_iter().map(|f| f.1).collect()
 }
+/// The best of what another program has found, and nothing that nobody looks for.
+pub(crate) fn best(found: Vec<Hit>, only: &Only, query: &str, max: usize) -> Vec<Hit> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let whole = words.join(" ");
+    let mut v: Vec<(u8, Hit)> = found.into_iter().filter(|h| !of_no_use(h) && only.fits(&h.name.to_lowercase(), h.folder)).map(|h| (rank(&h.name.to_lowercase(), &whole, &words), h)).collect();
+    v.sort_by_key(|(r, h)| (*r, h.name.chars().count()));
+    v.into_iter().take(max).map(|f| f.1).collect()
+}
 /// The same question as `search`, answered from the file of names. Empty until there is one.
-pub fn quick(query: &str, max: usize) -> Vec<Hit> {
+pub fn quick(only: &Only, query: &str, max: usize) -> Vec<Hit> {
     warm();
-    std::fs::File::open(list_file()).map(|f| pick(BufReader::with_capacity(64 << 10, f), query, max)).unwrap_or_default()
+    std::fs::File::open(list_file()).map(|f| pick(BufReader::with_capacity(64 << 10, f), only, query, max)).unwrap_or_default()
 }
 
 /// The same everywhere else, for those who let Windows index more than their own folders. A disk it does not index has
 /// nothing to say, and says so at once.
-pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
-    let Some((home, names)) = home().zip(names(query)) else { return vec![] };
+pub fn elsewhere(only: &Only, query: &str, max: usize) -> Vec<Hit> {
+    let Some((home, names)) = home().zip(names(only, query)) else { return vec![] };
     let filter = format!("{names} AND NOT System.ItemPathDisplay:~<\"{home}\\\"");
     let mut out = vec![];
     for disk in crate::stats::fixed() {
@@ -189,13 +199,25 @@ pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
 /// What programs keep for themselves, and shortcuts to apps, which are found as apps.
 const OF_NO_USE: [&str; 2] = [r"\AppData\", r"\Start Menu\"];
 
+fn of_no_use(h: &Hit) -> bool {
+    junk(&h.name) || h.path.contains(r"\target\") || OF_NO_USE.iter().any(|p| h.path.contains(p))
+}
 pub fn home() -> Option<String> {
     std::env::var("USERPROFILE").ok().filter(|h| !h.is_empty())
 }
 /// The question to the index: every word somewhere in the name.
-fn names(query: &str) -> Option<String> {
+fn names(only: &Only, query: &str) -> Option<String> {
+    let kind = match only {
+        Only::All => None,
+        Only::Apps => return None,
+        Only::Files => Some("NOT System.ItemType:=\"Directory\"".to_string()),
+        Only::Folders => Some("System.ItemType:=\"Directory\"".to_string()),
+        // Of `.tar.gz` the index knows only the last part.
+        Only::Ending(e) => Some(format!("System.FileExtension:=\".{}\"", e.rsplit('.').next().unwrap_or(e))),
+    };
     let words: Vec<String> = query.split_whitespace().map(|w| w.replace(['"', '*', '(', ')', ':'], "")).filter(|w| !w.is_empty()).collect();
-    (!words.is_empty()).then(|| words.iter().map(|w| format!("System.FileName:~=\"{w}\"")).collect::<Vec<_>>().join(" AND "))
+    let all: Vec<String> = words.iter().map(|w| format!("System.FileName:~=\"{w}\"")).chain(kind).collect();
+    (!all.is_empty()).then(|| all.join(" AND "))
 }
 fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     let o = QueryOptions::new()?;
@@ -210,7 +232,7 @@ fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     Ok(items
         .into_iter()
         .filter_map(|i| Some(Hit { name: i.Name().ok()?.to_string(), path: i.Path().ok()?.to_string(), folder: i.IsOfType(StorageItemTypes::Folder).unwrap_or(false) }))
-        .filter(|h| !junk(&h.name) && !h.path.contains(r"\target\") && !h.path.is_empty() && !OF_NO_USE.iter().any(|p| h.path.contains(p)))
+        .filter(|h| !h.path.is_empty() && !of_no_use(h))
         .collect())
 }
 
@@ -243,8 +265,12 @@ mod tests {
     #[test]
     fn the_name_itself_comes_first() {
         let list = ">C:\\a\nf30\t7fri4oz.bin\nf20\tmy 4oz take.wav\nf10\t4oz.wav\n>C:\\b\nf40\tnotes.txt\n";
-        let found: Vec<_> = pick(list.as_bytes(), "4OZ", 8).into_iter().map(|h| h.path).collect();
+        let found: Vec<_> = pick(list.as_bytes(), &Only::All, "4OZ", 8).into_iter().map(|h| h.path).collect();
         assert_eq!(found, ["C:\\a\\4oz.wav", "C:\\a\\my 4oz take.wav", "C:\\a\\7fri4oz.bin"]);
+        let of = |only: Only, q: &str| pick(list.as_bytes(), &only, q, 8).into_iter().map(|h| h.name).collect::<Vec<_>>();
+        assert_eq!(of(Only::Ending("wav".into()), ""), ["my 4oz take.wav", "4oz.wav"], "the latest first");
+        assert_eq!(of(Only::Ending("bin".into()), "4oz"), ["7fri4oz.bin"]);
+        assert!(of(Only::Folders, "4oz").is_empty() && of(Only::All, "").is_empty());
         assert!(junk("x4oz.o") && !junk("4oz.wav"));
         let two = ["my".to_string(), "take".to_string()];
         assert_eq!(["my take.wav", "4oz take my.wav", "mytake.wav", "my take.tmp"].map(|n| answers(n, &two)), [Some(0), Some(2), Some(3), None]);

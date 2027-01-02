@@ -370,6 +370,7 @@ pub(super) fn icons_hidden() -> bool { icons_marker().exists() }
 pub(super) fn set_icons_hidden(hide: bool) {
     let m = icons_marker();
     if hide { if let Some(d) = m.parent() { let _ = fs::create_dir_all(d); } let _ = fs::write(&m, "1"); } else { let _ = fs::remove_file(&m); }
+    desk::under::tell_hidden(hide);
     let list = ST.with_borrow(|st| st.list);
     unsafe {
         if !hide { place_desk_list(list); }
@@ -408,7 +409,9 @@ pub(super) fn claim_desktop_instance() -> Option<DesktopGuard> {
     {
         return None;
     }
-    claim_named_desktop_mutex(r"Local\WinRust-RustExplorer-Desktop").filter(|_| unsafe {
+    // A copy with a home of its own (tests) has a desktop of its own.
+    let own = if std::env::var_os("SMOOTH_HOME").is_some() { "-own" } else { "" };
+    claim_named_desktop_mutex(&format!(r"Local\WinRust-RustExplorer-Desktop{own}")).filter(|_| unsafe {
         FindWindowW(w("Progman").as_ptr(), w("rs-desktop").as_ptr()).is_null()
     })
 }

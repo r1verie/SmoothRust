@@ -277,6 +277,12 @@ impl IDropTarget_Impl for DropT_Impl {
             return Ok(());
         }
         self.notify_drop(&o, pt, eff);
+        // on our desktop a file from elsewhere stands where it was let go
+        if let ([p], true) = (&paths[..], crate::desk() && crate::sh::desktop_dirs().first() == Some(&to)) {
+            if let Some(name) = p.file_name().filter(|n| !to.join(n).exists()) {
+                crate::desk::expect_new_at(&name.to_string_lossy(), crate::POINT { x: pt.x, y: pt.y });
+            }
+        }
         unsafe { *e = super::drop_async::dispatch_drop(self.main, o.ok().ok(), paths, to, !copy, eff, crate::actions::AfterTransfer::Refresh) };
         Ok(())
     }

@@ -158,6 +158,14 @@ fn media(ui: &mut Ui, r: Rect) {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
+    let pins = st.cfg.home.players && t.sources > 1;
+    if pins {
+        let b = top.cut_right(30.0);
+        let on = st.cfg.home.player == t.app;
+        let r = rect(b.x, b.y, 28.0, 28.0);
+        let s = ui.icon_button(r, if on { g::UNPIN } else { g::PIN }, if on { tr("Unpin") } else { tr("Always show this player first") }, Act::FirstPlayer(if on { String::new() } else { t.app.clone() }));
+        s.role = Role::Toggle(on);
+    }
     ui.spot(rect(top.x - 8.0, top.y - 2.0, top.w + if t.sources > 1 { 4.0 } else { 8.0 }, top.h + 2.0), tr("Open the player"), 10.0, Act::OpenPlayer);
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);

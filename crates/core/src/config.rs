@@ -181,6 +181,8 @@ pub struct General {
     /// Folders and Win+E open the file manager in here.
     #[serde(alias = "own_apps")]
     pub own_files: bool,
+    /// Typing in a folder of our file manager filters it. Otherwise it jumps to a name, as in Windows.
+    pub typing_filters: bool,
     /// Ctrl+Shift+Esc and Ctrl+Alt+Del open the task manager in here.
     pub smooth_snip: Option<bool>,
     pub own_tasks: bool,
@@ -192,13 +194,22 @@ pub struct General {
     pub own_terminal: bool,
     /// Films and music in the file manager open in the player in here. Windows offers it under "Open with" either way.
     pub own_media: bool,
+    /// Another task manager that opens instead of the built-in one. Empty: the built-in one.
+    pub tasks_exe: String,
     /// A right click on the desktop opens the menu in here, and Ctrl+V there copies with us.
     pub own_desktop: bool,
     /// Alt+Space opens the quick search.
     pub find_key: bool,
     pub settings_key: u8,
+    /// Keys chosen instead of the usual ones, as `keys::Key::Chord` has them; 0 for those.
+    pub find_chord: u16,
+    pub settings_chord: u16,
+    pub clips_chord: u16,
+    /// Besides Win+Shift+S.
+    pub snip_chord: u16,
     pub clock: Clock,
     pub show_seconds: bool,
+    pub uniform_clock_style: bool,
     pub clock_format: String,
     pub week_starts_monday: bool,
     /// New versions are fetched and put in place without a question.
@@ -225,6 +236,55 @@ pub struct Look {
     pub album_colour: bool,
     /// The pill is equally wide for every song.
     pub steady_song: bool,
+    pub shadow: Shadow,
+}
+
+/// What lies under the islands of the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shadow {
+    /// Not chosen: only in Permanent mode, see `on`.
+    pub shown: Option<bool>,
+    /// All in per cent of the usual, which goes with the scale of each screen: the islands and what is under them look the
+    /// same on all of them.
+    pub strength: f32,
+    pub size: f32,
+    /// How far below them it hangs.
+    pub drop: f32,
+}
+impl Default for Shadow {
+    fn default() -> Self {
+        Shadow { shown: None, strength: 100.0, size: 100.0, drop: 100.0 }
+    }
+}
+impl Shadow {
+    pub const STRENGTH: (f32, f32) = (0.0, 300.0);
+    pub const SIZE: (f32, f32) = (20.0, 200.0);
+    pub const DROP: (f32, f32) = (0.0, 600.0);
+    /// Where on a slider with these ends a value is: the usual one stands in the middle, however far it is from each of them.
+    pub fn share(v: f32, (a, b): (f32, f32)) -> f32 {
+        if v <= 100.0 { (v - a) / (100.0 - a) / 2.0 } else { 0.5 + (v - 100.0) / (b - 100.0) / 2.0 }
+    }
+    /// The value at that place. Close to the middle it is the usual one, which would be hard to hit otherwise.
+    pub fn at(share: f32, (a, b): (f32, f32)) -> f32 {
+        let s = (share.clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        if (s - 0.5).abs() < 0.025 {
+            100.0
+        } else if s < 0.5 {
+            a + (100.0 - a) * s * 2.0
+        } else {
+            100.0 + (b - 100.0) * (s - 0.5) * 2.0
+        }
+    }
+    pub fn on(&self, permanent: bool) -> bool {
+        self.shown.unwrap_or(permanent)
+    }
+    fn repair(&mut self) {
+        let good = |v: f32, (a, b): (f32, f32), usual: f32| if v.is_finite() { v.clamp(a, b).round() } else { usual };
+        self.strength = good(self.strength, Self::STRENGTH, 100.0);
+        self.size = good(self.size, Self::SIZE, 100.0);
+        self.drop = good(self.drop, Self::DROP, 100.0);
+    }
 }
 
 /// Where an island stands: with the others in the middle, or apart from them where the bar starts or ends.
@@ -242,6 +302,16 @@ pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
+    /// Each screen has islands of its own: all but those in `without`, by the place of the screen.
+    pub per_screen: bool,
+    pub without: BTreeMap<String, std::collections::BTreeSet<Island>>,
+    /// Pointing at an app shows its windows, and pointing at one of those shows it as it is.
+    pub previews: bool,
+    pub peek: bool,
+    /// The wheel over an app on the bar changes the volume of that app, and Ctrl+click mutes it.
+    pub app_volume: bool,
+    /// The wheel over the bar makes it louder downwards.
+    pub wheel_reversed: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands. See `floats`.
@@ -254,17 +324,25 @@ pub struct Bar {
     pub locked_at: BTreeMap<String, f32>,
     /// The pill is no taller than the other islands.
     pub same_height: bool,
+    /// Keep the pill's place in the saved order, but only show it during media playback.
+    pub pill_only_playing: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     pub work_area_gap: u8,
+    /// Maximised windows keep that gap on every side of the screen, not only to the bar.
+    pub gap_around: bool,
     pub edge_gap: u8,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    /// An app lights up under the pointer, as everything else does.
+    pub app_glow: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub battery: BatteryLook,
+    /// The keyboard layout stands beside the clock.
+    pub layout: bool,
     pub disk: DiskShows,
     /// Where islands stand that have been told. See `stand`.
     pub stands: BTreeMap<Island, Stand>,
@@ -284,6 +362,17 @@ pub struct Bar {
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
     pub all_tray_icons: bool,
+    /// The icons somebody has dragged, and those that were beside them, from left to right. All others come after them.
+    pub tray_order: Vec<String>,
+}
+
+/// Bring `key` to the place of `other`, which makes room. Icons that are not there at the moment keep theirs.
+pub fn move_key(order: &mut Vec<String>, key: &str, other: &str) {
+    let at = |o: &[String], k: &str| o.iter().position(|x| x == k);
+    if let (Some(from), Some(to)) = (at(order, key), at(order, other)) {
+        let k = order.remove(from);
+        order.insert(to, k);
+    }
 }
 
 impl Bar {
@@ -318,6 +407,10 @@ impl Bar {
 pub struct Home {
     pub media: bool,
     pub media_pill: bool,
+    /// The wheel over the pill goes from one player to the next, and one of them can be the first.
+    pub players: bool,
+    /// That one, by the name Windows has for its app.
+    pub player: String,
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
@@ -340,6 +433,8 @@ pub struct SearchCfg {
     pub files: bool,
     /// The names of all files on the drives of this PC are kept in memory, instead of asking Windows for them.
     pub everywhere: bool,
+    /// Ask Everything for them, where it runs.
+    pub everything: bool,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
@@ -449,17 +544,24 @@ impl Default for General {
             snip_key: true,
             touchpad_gestures: None,
             own_files: true,
+            typing_filters: false,
             smooth_snip: None,
             own_tasks: true,
             own_pictures: true,
             own_texts: true,
             own_terminal: true,
             own_media: false,
+            tasks_exe: String::new(),
             own_desktop: true,
             find_key: true,
             settings_key: 0,
+            find_chord: 0,
+            settings_chord: 0,
+            clips_chord: 0,
+            snip_chord: 0,
             clock: Clock::Auto,
             show_seconds: false,
+            uniform_clock_style: false,
             clock_format: String::new(),
             week_starts_monday: true,
             updates: true,
@@ -482,6 +584,7 @@ impl Default for Look {
             marquee: true,
             album_colour: true,
             steady_song: false,
+            shadow: Shadow::default(),
         }
     }
 }
@@ -516,6 +619,18 @@ impl Bar {
         });
         v
     }
+    /// Show an island on a screen, or not. `screens`: the places of all there are. The pill, the apps and the clock have to be
+    /// on one of them.
+    pub fn show_on(&mut self, screen: &str, i: Island, on: bool, screens: &[String]) {
+        if on {
+            self.without.get_mut(screen).map(|w| w.remove(&i));
+            return;
+        }
+        let elsewhere = screens.iter().any(|s| s != screen && self.without.get(s).is_none_or(|w| !w.contains(&i)));
+        if elsewhere || !i.fixed() {
+            self.without.entry(screen.into()).or_default().insert(i);
+        }
+    }
     /// One of them changes places with the next in its group.
     pub fn swap(&mut self, a: Island, b: Island) {
         // Said now, as the last place says something about the button for the desktop.
@@ -536,21 +651,31 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps],
             all_screens: true,
+            per_screen: false,
+            without: BTreeMap::new(),
+            previews: true,
+            peek: true,
+            app_volume: true,
+            wheel_reversed: false,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             start_at_icon: true,
             same_height: false,
+            pill_only_playing: false,
             locked: false,
             locked_at: BTreeMap::new(),
             hide: Hide::Never,
             reserve_space: true,
             work_area_gap: 8,
+            gap_around: false,
             edge_gap: 8,
             icon_size: 26.0,
             magnify: true,
+            app_glow: false,
             middle_click_closes: false,
             labels: true,
             battery: BatteryLook::Classic,
+            layout: false,
             stands: BTreeMap::new(),
             disk: DiskShows::Free,
             pins: None,
@@ -561,13 +686,14 @@ impl Default for Bar {
             start_folders: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            tray_order: vec![],
             all_tray_icons: false,
         }
     }
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, media_pill: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, media_pill: true, players: false, player: String::new(), timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -577,7 +703,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, everywhere: false, recent: true, all_apps: true, explorer: false, downloads: false, documents: false, pictures: false, videos: false }
+        Self { engine: Engine::Google, files: true, everywhere: false, everything: false, recent: true, all_apps: true, explorer: false, downloads: false, documents: false, pictures: false, videos: false }
     }
 }
 impl Default for Alerts {
@@ -673,6 +799,7 @@ impl Config {
             pins.repair();
         }
         self.look.corners = if self.look.corners.is_finite() { self.look.corners.clamp(0.0, 100.0).round() } else { 100.0 };
+        self.look.shadow.repair();
         self.bar.work_area_gap = self.bar.work_area_gap.min(Bar::GAP_MAX);
         self.bar.edge_gap = self.bar.edge_gap.min(Bar::GAP_MAX);
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -683,6 +810,20 @@ impl Config {
         let mut seen = std::collections::HashSet::new();
         self.keys.own.retain(|k| !k.keys.is_empty() && !k.open.is_empty() && seen.insert(k.keys.to_lowercase()));
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+    }
+    /// All settings as they were at first. What somebody has put in stays: pins, folders, names, places and accounts.
+    pub fn restore(&mut self) {
+        let was = std::mem::take(self);
+        let (g, b) = (&mut self.general, &mut self.bar);
+        (g.language, g.name, g.welcomed) = (was.general.language, was.general.name, was.general.welcomed);
+        (b.pins, b.hidden_apps, b.icons) = (was.bar.pins, was.bar.hidden_apps, was.bar.icons);
+        (b.tray_pins, b.tray_order) = (was.bar.tray_pins, was.bar.tray_order);
+        (b.start_pins, b.start_folders) = (was.bar.start_pins, was.bar.start_folders);
+        self.weather = was.weather;
+        self.alerts.muted = was.alerts.muted;
+        self.games.exes = was.games.exes;
+        (self.feeds.github, self.feeds.calendars) = (was.feeds.github, was.feeds.calendars);
+        self.repair();
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -707,6 +848,34 @@ mod tests {
         assert_eq!([on(QuietApps::Off), on(QuietApps::Battery), on(QuietApps::Always)], [[false, false], [false, true], [true, true]]);
     }
     #[test]
+    fn everything_as_at_first_but_what_is_ones_own() {
+        let mut c = Config::default();
+        c.general.name = "Ada".into();
+        c.general.language = "pl".into();
+        c.bar.pins = Some(vec!["a".into()]);
+        c.feeds.github = "ada".into();
+        let own = c.clone();
+        c.look.shadow = Shadow { shown: Some(true), strength: 250.0, size: 40.0, drop: 350.0 };
+        c.look.corners = 0.0;
+        c.bar.edge = Edge::Left;
+        c.general.alt_tab = false;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.restore();
+        assert_eq!(c, { let mut o = own; o.repair(); o });
+        assert!(!c.look.shadow.on(false) && c.look.shadow.on(true), "as it was before there was a choice");
+        assert_eq!(Config::parse("[look.shadow]\nstrength = 9999\nsize = nan").look.shadow, Shadow { strength: 300.0, ..Default::default() });
+    }
+    #[test]
+    fn the_usual_shadow_is_in_the_middle_of_its_sliders() {
+        for ends in [Shadow::STRENGTH, Shadow::SIZE, Shadow::DROP] {
+            assert_eq!([0.0, 0.5, 0.52, 1.0].map(|s| Shadow::at(s, ends)), [ends.0, 100.0, 100.0, ends.1]);
+            for n in (0..=100).filter(|n| !(48..=52).contains(n)) {
+                let s = n as f32 / 100.0;
+                assert!((Shadow::share(Shadow::at(s, ends).round(), ends) - s).abs() < 0.005, "it stays where it was put: {n}");
+            }
+        }
+    }
+    #[test]
     fn start_stays_on_the_side_of_the_pill() {
         let of = |t: &str| Config::parse(&format!("[bar]\n{t}")).bar;
         let (right, left) = ("order = ['apps', 'pill', 'status']", "order = ['pill', 'apps', 'status']");
@@ -724,10 +893,20 @@ mod tests {
     fn taskbar_clock_defaults_and_round_trip() {
         let mut c = Config::parse("[general]\nclock = 'h12'");
         assert!(!c.general.show_seconds && c.general.clock_format.is_empty());
+        assert!(!c.general.uniform_clock_style);
+        c.general.uniform_clock_style = true;
         c.general.show_seconds = true;
         c.general.clock_format = "d/m | dddd dd mmmm | HH:nn:ss".into();
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(saved.general, c.general);
+    }
+    #[test]
+    fn pill_visibility_defaults_to_always_and_remembers_the_choice() {
+        let mut c = Config::parse("[bar]\nlocked = true");
+        assert!(!c.bar.pill_only_playing);
+        c.bar.pill_only_playing = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved.bar, c.bar);
     }
     #[test]
     fn music_in_the_pill_keeps_the_old_default_and_remembers_the_choice() {
@@ -789,6 +968,24 @@ mod tests {
         let changed = Config::parse("[bar]\nedge_gap = 24\nwork_area_gap = 0");
         assert_eq!((changed.bar.edge_gap, changed.bar.work_area_gap), (24, 0));
         assert_eq!(Config::parse("[bar]\nedge_gap = 240").bar.edge_gap, Bar::GAP_MAX);
+    }
+
+    #[test]
+    fn a_dragged_icon_takes_the_place_of_another() {
+        let of = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let mut o = of("a gone b c");
+        move_key(&mut o, "a", "b");
+        assert_eq!(o, of("gone b a c"));
+        move_key(&mut o, "c", "b");
+        assert_eq!(o, of("gone c b a"));
+        move_key(&mut o, "c", "nobody");
+        assert_eq!(o, of("gone c b a"));
+        // It is one's own arrangement, so it stays when the settings are put back.
+        let mut c = Config::default();
+        (c.bar.tray_order, c.bar.app_glow) = (o.clone(), true);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.restore();
+        assert!(c.bar.tray_order == o && !c.bar.app_glow);
     }
 
     #[test]

@@ -72,6 +72,8 @@ pub struct Shared {
     widths: RefCell<Widths>,
     /// The outlines of icons at a size of 64, and where their ink is.
     shapes: RefCell<HashMap<char, Option<(ID2D1PathGeometry1, Rect)>>>,
+    /// Coloured signs, by their size in tenths of a pixel.
+    signs: RefCell<HashMap<(String, u32), Option<Rc<Bitmap>>>>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
@@ -96,6 +98,7 @@ impl Shared {
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 locale: Default::default(),
                 shapes: Default::default(),
+                signs: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
         }
@@ -264,6 +267,55 @@ impl Bitmap {
     }
 }
 
+/// The part of a square picture with sides of `n` that has anything on it, `by` times as small. What there is lies in its middle.
+fn shrink(bgra: &[u8], n: usize, by: usize) -> Option<(usize, usize, Vec<u8>)> {
+    let ink = |x: usize, y: usize| bgra[(y * n + x) * 4 + 3] > 24;
+    let xs: Vec<usize> = (0..n).filter(|&x| (0..n).any(|y| ink(x, y))).collect();
+    let ys: Vec<usize> = (0..n).filter(|&y| (0..n).any(|x| ink(x, y))).collect();
+    let span = |v: &[usize]| {
+        let (a, b) = (*v.first()?, *v.last()? + 1);
+        let small = (b - a).div_ceil(by);
+        Some((a as isize - (small * by - (b - a)) as isize / 2, small))
+    };
+    let ((x0, w), (y0, h)) = (span(&xs)?, span(&ys)?);
+    let mut out = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0usize; 4];
+            for j in 0..by {
+                for i in 0..by {
+                    let (px, py) = (x0 + (x * by + i) as isize, y0 + (y * by + j) as isize);
+                    if (0..n as isize).contains(&px) && (0..n as isize).contains(&py) {
+                        let at = (py as usize * n + px as usize) * 4;
+                        for (s, v) in sum.iter_mut().zip(&bgra[at..at + 4]) {
+                            *s += *v as usize;
+                        }
+                    }
+                }
+            }
+            out.extend(sum.map(|s| ((s + by * by / 2) / (by * by)) as u8));
+        }
+    }
+    Some((w, h, out))
+}
+#[cfg(test)]
+#[test]
+fn a_smaller_picture_is_the_mean_of_the_large_one_around_its_ink() {
+    let n = 24;
+    let mut b = vec![0u8; n * n * 4];
+    // 10 wide and 4 high, not in the middle.
+    for y in 3..7 {
+        for x in 11..21 {
+            b[(y * n + x) * 4..][..4].copy_from_slice(&[200, 100, 0, 255]);
+        }
+    }
+    let (w, h, s) = shrink(&b, n, 4).unwrap();
+    assert_eq!((w, h), (3, 1));
+    assert_eq!((s[3], s[7], s[11]), (191, 255, 191), "as much is missing on the left as on the right");
+    assert_eq!(s[4..8], [200, 100, 0, 255]);
+    assert!(shrink(&vec![0; n * n * 4], n, 4).is_none());
+}
+
 pub struct Painter<'a> {
     dc: &'a ID2D1DeviceContext,
     gfx: &'a Gfx,
@@ -273,6 +325,8 @@ pub struct Painter<'a> {
     /// What can be seen of the area; anything outside is not worth drawing.
     seen: Rect,
     clips: Vec<Rect>,
+    /// The boxes that were filled last.
+    boxes: Cell<[Rect; 4]>,
 }
 
 fn c(v: Color) -> D2D1_COLOR_F {
@@ -292,7 +346,7 @@ impl<'a> Painter<'a> {
             dc.SetTextRenderingParams(gfx.shared.smoothing.as_ref());
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![] }
+        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], boxes: Cell::new([rect(0.0, 0.0, 0.0, 0.0); 4]) }
     }
     pub fn shared(&self) -> &'a Shared {
         &self.gfx.shared
@@ -318,10 +372,16 @@ impl<'a> Painter<'a> {
         if col.a <= 0.0 || a.w <= 0.0 || a.h <= 0.0 || !self.sees(a) {
             return;
         }
+        let [_, x, y, z] = self.boxes.get();
+        self.boxes.set([x, y, z, a]);
         let q = rounded(a, radius).min(a.w / 2.0).min(a.h / 2.0);
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
         }
+    }
+    /// Whether a box of just this shape was painted a moment ago.
+    pub fn boxed(&self, a: Rect) -> bool {
+        self.boxes.get().contains(&a)
     }
     /// A part of `whole`, with the corners that has.
     pub fn fill_part(&self, a: Rect, whole: Rect, radius: f32, col: Color) {
@@ -480,6 +540,33 @@ impl<'a> Painter<'a> {
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
+    }
+    /// A coloured sign with what is seen of it in the middle of `a`. Direct2D hardly smooths the edges of one that is this
+    /// small, so it is drawn several times as large, and each pixel is the mean of what falls on it.
+    pub fn sign(&self, s: &str, a: Rect, size: f32) {
+        if !self.sees(a) {
+            return;
+        }
+        let px = size * self.scale;
+        let key = (s.to_string(), (px * 10.0).round() as u32);
+        let known = self.gfx.shared.signs.borrow().get(&key).cloned();
+        let sign = known.unwrap_or_else(|| {
+            const FINE: usize = 6;
+            let n = (px * 2.0).ceil() as usize * FINE;
+            let large = self.gfx.offscreen(n as u32, n as u32, 1.0, |p| {
+                p.text(s, p.area(), TextStyle { size: px * FINE as f32, weight: 400, color: Color::WHITE, align: Align::Center, wrap: false });
+            });
+            let made = large.ok().and_then(|b| shrink(&b, n, FINE)).map(|(w, h, b)| Bitmap::new(w as u32, h as u32, b));
+            self.gfx.shared.signs.borrow_mut().insert(key, made.clone());
+            made
+        });
+        let Some((b, img)) = sign.and_then(|b| self.upload(&b).map(|i| (b, i))) else { return };
+        let k = self.scale;
+        // On whole pixels, or it would be blurred again.
+        let snap = |v: f32, base: f32| ((v * k + base).round() - base) / k;
+        let (w, h) = (b.w as f32 / k, b.h as f32 / k);
+        let to = rect(snap(a.cx() - w / 2.0, self.base.M31), snap(a.cy() - h / 2.0, self.base.M32), w, h);
+        unsafe { self.dc.DrawBitmap(&img, Some(&r(to)), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None) }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
         self.gfx.shared.measure(s, size, weight, None).0

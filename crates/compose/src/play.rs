@@ -198,7 +198,7 @@ pub fn fly(gfx: &Rc<Gfx>, b: &Bitmap, k: f32, from: Rect, to: Rect, radius: f32,
 }
 
 /// Light that spreads from the point of a click inside a rounded place. Stays for `time`.
-pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: Duration) -> Result<ContainerVisual> {
+pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, by: (f32, Option<Spring>), at: (f32, f32), col: Color, time: Duration) -> Result<ContainerVisual> {
     let c = &gfx.compositor;
     let spot = c.CreateContainerVisual()?;
     spot.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
@@ -208,6 +208,12 @@ pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: 
     let q = radius.min(r.w / 2.0).min(r.h / 2.0);
     geo.SetCornerRadius(Vector2 { X: q, Y: q })?;
     spot.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+    // It gives way together with the highlight, or it would stand out around it.
+    if let (true, Some(on)) = (by.0 > 0.0, by.1) {
+        for (n, v) in [(h!("Offset.X"), by.0), (h!("Offset.Y"), by.0), (h!("Size.X"), r.w - 2.0 * by.0), (h!("Size.Y"), r.h - 2.0 * by.0)] {
+            crate::glass::go(&geo, n, None, v, Some(on), Duration::ZERO)?;
+        }
+    }
     let (x, y) = (at.0 - r.x, at.1 - r.y);
     // As far as the furthest corner.
     let reach = x.max(r.w - x).hypot(y.max(r.h - y)) * 1.35;

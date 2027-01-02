@@ -46,6 +46,16 @@ pub fn list() -> Vec<(u32, String)> {
     v
 }
 
+/// `(pid, pid of who has started it, exe name)` of every running process.
+pub fn tree() -> Vec<(u32, u32, String)> {
+    let mut v = vec![];
+    each(|e| {
+        let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+        v.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..n])));
+    });
+    v
+}
+
 /// PID to parent PID in a single process snapshot.
 pub fn parent_ids() -> std::collections::HashMap<u32, u32> {
     let mut ids = std::collections::HashMap::new();
