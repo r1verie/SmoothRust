@@ -58,6 +58,11 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
         panel_owner(st, w)
     }
 }
+/// Whether the apps stay to be seen along the edge of Start, because it grows out of them. Else the one that is looked for
+/// would be gone as soon as Start is called, and over a game there is no other way to it.
+pub fn apps_stay(st: &State) -> bool {
+    grows_from(st, &What::Start) == Some(Island::Apps)
+}
 /// Whether a panel that could grow out of the bar opens above its button instead.
 pub fn floats(st: &State, w: &What) -> bool {
     st.cfg.bar.floats() && panel_owner(st, w).is_some()
@@ -480,6 +485,9 @@ impl Overlay {
                         _ if closes || grown.is_none() && r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
+                    if *i == Island::Apps {
+                        s.stand(side, layout::hold(st, *i), what == What::Start && apps_stay(st))?;
+                    }
                     s.update(&cx, &what, *r, dirty, spring)?;
                     // Opening, it is live at once: the pill looks the same either way. Closing, it waits
                     // until it is small again, or the wallpaper would flash up in all of the panel.
@@ -806,7 +814,7 @@ impl Overlay {
             v.push((l - self.m.x, t - self.m.y, r - self.m.x, b - self.m.y, 0));
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(b.1.rect)).collect();
-        for r in resting {
+        for r in resting.into_iter().chain(self.apps_row(st).map(|r| self.to_the_edge(r))) {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
@@ -824,6 +832,20 @@ impl Overlay {
             win::region(self.input, (bounds.0, bounds.1), &v);
             self.region = v;
         }
+    }
+
+    /// The row of the apps: the island itself, or the part of Start along the edge.
+    fn apps_row(&self, st: &State) -> Option<Rect> {
+        let s = self.surface(Slot::Bar(Island::Apps)).filter(|_| self.side.shows(Island::Apps))?;
+        match s.what {
+            What::Island(_) => Some(s.rect),
+            What::Start if apps_stay(st) => Some(self.edge.place((self.ctx.w, self.ctx.h), Seat { deep: views::bar::H, ..self.seat(s.rect) })),
+            _ => None,
+        }
+    }
+    /// Whether that point is on the row of the apps, or between it and the edge.
+    pub fn on_apps(&self, st: &State, x: f32, y: f32) -> bool {
+        self.apps_row(st).is_some_and(|r| r.contains(x, y) || self.to_the_edge(r).contains(x, y))
     }
 
     /// The part between the middle of an island and the edge of the screen. It belongs to the island
@@ -885,7 +907,7 @@ impl Overlay {
         Some(out)
     }
     /// What is at a point, from the top layer down.
-    pub fn hit(&self, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
+    pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
@@ -893,10 +915,15 @@ impl Overlay {
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
             let below = || {
-                let What::Island(_) = f.what else { return None };
-                self.to_the_edge(f.rect).contains(x, y).then(|| {
-                    let ((at, _), (len, deep)) = (self.edge.turn((x - f.rect.x, y - f.rect.y)), self.edge.turn((f.rect.w, f.rect.h)));
-                    self.edge.turn((at.min(len - 1.0), deep / 2.0))
+                let r = match f.what {
+                    What::Island(_) => f.rect,
+                    What::Start if s == Slot::Bar(Island::Apps) => self.apps_row(st)?,
+                    _ => return None,
+                };
+                self.to_the_edge(r).contains(x, y).then(|| {
+                    let ((at, _), (len, deep)) = (self.edge.turn((x - r.x, y - r.y)), self.edge.turn((r.w, r.h)));
+                    let (x, y) = self.edge.turn((at.min(len - 1.0), deep / 2.0));
+                    (x + r.x - f.rect.x, y + r.y - f.rect.y)
                 })
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
@@ -1216,6 +1243,7 @@ impl Drop for Overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::views::topic;
     #[test]
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
@@ -1247,6 +1275,128 @@ mod tests {
         st.cfg.bar.start_at_icon = true;
         st.cfg.bar.floating_panels = true;
         assert!(floats(&st, &What::Start) && grows_from(&st, &What::Start).is_none());
+    }
+    /// Opening Start for real, on a desktop nobody sees: the pictures on the bar are the same ones in Start, at the same
+    /// place on the screen, and can be used there.
+    #[test]
+    fn start_takes_the_apps_with_it() {
+        crate::render::tests::on_stage(|gfx| {
+            for (edge, far, size, scale) in [(Edge::Bottom, false, (1920, 1080), 1.0), (Edge::Bottom, false, (2560, 1600), 1.5), (Edge::Bottom, true, (1920, 1080), 1.25), (Edge::Top, false, (1920, 1080), 1.0)] {
+                let mut st = crate::render::demo(true, None, None);
+                (st.cfg.bar.edge, st.cfg.bar.start_far) = (edge, far);
+                (st.cfg.bar.start_at_icon, st.cfg.bar.floating_panels) = (true, false);
+                let m = Monitor { id: 1, name: String::new(), x: 0, y: 0, w: size.0, h: size.1, scale, primary: true };
+                let mut o = Overlay::new(gfx, &st, &m).unwrap();
+                let motion = Motion::default();
+                let open = Shown { panel: Some(Panel { what: What::Start, monitor: 1, from: Rect::default() }), ..Default::default() };
+                o.refresh(&st, motion, &Shown::default(), topic::ALL).unwrap();
+                // Those the bar has room for.
+                let apps: Vec<String> = st.tasks_on(1).iter().map(|t| t.id.clone()).filter(|a| o.surface(Slot::Bar(Island::Apps)).unwrap().page.standing(a).is_some()).collect();
+                assert!(apps.len() > 3, "{apps:?}");
+                let places = |o: &Overlay| {
+                    let s = o.surface(Slot::Bar(Island::Apps)).unwrap();
+                    apps.iter().map(|a| { let (v, x, y) = s.page.standing(a).unwrap(); (v, (x + s.rect.x * o.scale).round(), (y + s.rect.y * o.scale).round()) }).collect::<Vec<_>>()
+                };
+                let bar = places(&o);
+                let same = |o: &Overlay, when: &str| {
+                    let sent = o.surface(Slot::Bar(Island::Apps)).unwrap().page.gliding();
+                    assert!(sent.is_empty(), "{edge:?} {when}: {sent:?} are sent to where they are, from where they were last drawn");
+                    for ((a, b), app) in bar.iter().zip(places(o)).zip(&apps) {
+                        assert!(a.0 == b.0 && (a.1 - b.1).abs() <= 1.0 && (a.2 - b.2).abs() <= 1.0, "{edge:?} {when}: {app} was {a:?} and is {b:?}");
+                    }
+                };
+                let row = o.island(Island::Apps).unwrap();
+                assert!(o.on_apps(&st, row.cx(), row.cy()));
+                o.refresh(&st, motion, &open, topic::VIEW).unwrap();
+                same(&o, "open");
+                let start = o.island(Island::Apps).unwrap();
+                assert!(start.h > 300.0 && !o.on_apps(&st, start.cx(), start.cy()) && o.on_apps(&st, row.cx(), row.cy()));
+                // On an app, and below it at the very edge of the screen.
+                let x = bar[2].1 / o.scale + 12.0;
+                let brink = if edge == Edge::Top { 0.5 } else { o.ctx.h - 0.5 };
+                for y in [row.cy(), brink] {
+                    let hit = o.hit(&st, x, y);
+                    let (slot, place) = hit.expect("nothing there");
+                    assert!(matches!(&o.spot(slot, place.unwrap()).unwrap().0.act, Act::App(a) if *a == apps[2]), "{edge:?}");
+                }
+                st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("no"));
+                st.results = crate::search::results(&st, "no");
+                o.refresh(&st, motion, &open, topic::SEARCH).unwrap();
+                same(&o, "searching");
+                st.drafts.clear();
+                o.refresh(&st, motion, &Shown::default(), topic::VIEW | topic::SEARCH).unwrap();
+                same(&o, "closed");
+                assert_eq!(o.island(Island::Apps).unwrap(), row);
+                // Again right away, before anything has come to rest.
+                o.refresh(&st, motion, &open, topic::VIEW).unwrap();
+                o.refresh(&st, motion, &Shown::default(), topic::VIEW).unwrap();
+                same(&o, "opened and closed at once");
+            }
+        });
+    }
+    /// Whatever happens on the desktop meanwhile, Start goes back into the bar without a leap, and the apps in it stand still.
+    #[test]
+    fn start_never_leaps() {
+        crate::render::tests::on_stage(|gfx| {
+            let mut wrong = vec![];
+            for (case, what) in ["nothing", "another window", "an app gone", "a new app", "no animation left", "results"].into_iter().enumerate() {
+                let mut st = crate::render::demo(true, None, None);
+                (st.cfg.bar.start_at_icon, st.cfg.bar.floating_panels) = (true, false);
+                let m = Monitor { id: 1, name: String::new(), x: 0, y: 0, w: 1920, h: 1080, scale: 1.0, primary: true };
+                let mut o = Overlay::new(gfx, &st, &m).unwrap();
+                let motion = Motion::default();
+                let open = Shown { panel: Some(Panel { what: What::Start, monitor: 1, from: Rect::default() }), ..Default::default() };
+                let shut = Shown::default();
+                let wait = |ms: u64| std::thread::sleep(Duration::from_millis(ms));
+                let shape = |o: &Overlay| o.surface(Slot::Bar(Island::Apps)).unwrap().glass.shape(Instant::now()).rect;
+                let icon = |o: &Overlay| { let s = o.surface(Slot::Bar(Island::Apps)).unwrap(); let (_, x, y) = s.page.standing("MSEdge").unwrap(); (x + s.rect.x, y + s.rect.y) };
+                o.refresh(&st, motion, &shut, topic::ALL).unwrap();
+                wait(30);
+                o.refresh(&st, motion, &open, topic::VIEW).unwrap();
+                if case == 5 {
+                    let was = icon(&o);
+                    for words in ["n", "no", "nothing at all"] {
+                        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(words));
+                        st.results = crate::search::results(&st, words);
+                        st.results.truncate(7 - words.len() / 2);
+                        for h in &mut st.results { h.more.truncate(words.len()); }
+                        o.refresh(&st, motion, &open, topic::SEARCH).unwrap();
+                        let now = icon(&o);
+                        if (now.0 - was.0).abs() > 1.0 || (now.1 - was.1).abs() > 1.0 { wrong.push(format!("{what} {words:?}: the icon leaps from {was:?} to {now:?}")); }
+                    }
+                }
+                wait(if case == 4 { 1300 } else { 450 });
+                st.drafts.clear();
+                let mut last = shape(&o);
+                let mut before = Instant::now();
+                o.refresh(&st, motion, &shut, topic::VIEW).unwrap();
+                let began = Instant::now();
+                let mut n = 0;
+                while began.elapsed() < Duration::from_millis(1400) {
+                    wait(3);
+                    let t = began.elapsed().as_millis() as u64 / 60;
+                    if t > n {
+                        n = t;
+                        match case {
+                            1 => st.active = (n % 4) as isize + 1,
+                            2 if n == 2 => { st.tasks.pop(); }
+                            3 if n == 2 => st.tasks.push(smooth_core::tasks::Task { id: "New".into(), windows: vec![77], pinned: false }),
+                            _ => {}
+                        }
+                        o.refresh(&st, motion, &shut, topic::APPS | topic::CLOCK).unwrap();
+                    }
+                    let now = shape(&o);
+                    let time = before.elapsed().as_secs_f32();
+                    before = Instant::now();
+                    // The spring is never faster than this: a third of the way in 20 ms.
+                    let most = 4.0 + 640.0 * (time * 19.0 * 1.4);
+                    let far = [(now.x - last.x).abs(), (now.bottom() - last.bottom()).abs(), (now.w - last.w).abs(), (now.h - last.h).abs()];
+                    if far.iter().any(|d| *d > most) { wrong.push(format!("{what}, after {} ms: {last:?} to {now:?} in {:.0} ms", began.elapsed().as_millis(), time * 1000.0)); }
+                    last = now;
+                }
+            }
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        });
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

@@ -10,6 +10,8 @@ use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
+/// Start is never narrower than this because of the end of the screen.
+const LEAST: f32 = 640.0;
 pub fn bar_depth(st: &State) -> f32 {
     bar::pill_h(st) + f32::from(st.cfg.bar.edge_gap)
 }
@@ -17,6 +19,23 @@ pub fn bar_depth(st: &State) -> f32 {
 /// The full strip that maximised windows leave clear.
 pub fn reserved_depth(st: &State) -> f32 {
     bar_depth(st) + f32::from(st.cfg.bar.work_area_gap)
+}
+
+/// The side of an island that stays where it is when a panel grows out of it: 0 is its start along the bar, 1 its end.
+pub fn hold(st: &State, i: Island) -> f32 {
+    let order = st.cfg.bar.in_line();
+    let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
+    // A panel stays over its island. One from the side opens away from the pill, and one at an end of the bar into the screen.
+    let at = order.iter().position(|o| *o == i).unwrap_or(mid);
+    match (st.cfg.bar.stand(i), at.cmp(&mid)) {
+        (Stand::Start, _) => 0.0,
+        (Stand::End, _) => 1.0,
+        // Start stays where its button is, at that end of the apps.
+        _ if i == Island::Apps => if st.cfg.bar.start_left() { 0.0 } else { 1.0 },
+        (_, Ordering::Less) => 1.0,
+        (_, Ordering::Equal) => 0.5,
+        (_, Ordering::Greater) => 0.0,
+    }
 }
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
@@ -73,19 +92,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     let mut groups = [first, placed, last];
     if let Some((i, s)) = grown {
-        // A panel stays over its island. One from the side opens away from the pill, and one at an end of the bar into the screen.
-        let at = order.iter().position(|o| *o == i).unwrap_or(mid);
-        let hold = match (stands(i), at.cmp(&mid)) {
-            (Stand::Start, _) => 0.0,
-            (Stand::End, _) => 1.0,
-            // Start stays where its button is, at that end of the apps.
-            _ if i == Island::Apps => if st.cfg.bar.start_left() { 0.0 } else { 1.0 },
-            (_, Ordering::Less) => 1.0,
-            (_, Ordering::Equal) => 0.5,
-            (_, Ordering::Greater) => 0.0,
-        };
+        let hold = hold(st, i);
         if let Some(own) = groups.iter().position(|g| g.iter().any(|p| p.kind == i)) {
-            groups[own] = grow(&groups[own], i, s.0, hold, width, GAP, MARGIN);
+            let len = match groups[own].iter().find(|p| p.kind == i) {
+                // The apps stand still in Start, so it takes what room there is rather than being pushed back by the end of the screen.
+                Some(p) if i == Island::Apps => s.0.min((if hold == 0.0 { width - MARGIN - p.x } else { p.x + p.w - MARGIN }).max(LEAST)),
+                _ => s.0,
+            };
+            groups[own] = grow(&groups[own], i, len, hold, width, GAP, MARGIN);
             // Those of the other groups keep their places, and leave where there is no room for both.
             let (from, to) = (groups[own][0].x, groups[own].last().map_or(0.0, |p| p.x + p.w));
             for (n, g) in groups.iter_mut().enumerate().filter(|(n, _)| *n != own) {

@@ -230,6 +230,8 @@ pub struct App {
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
+    /// The window in which the pointer is over the row of the apps.
+    pub over_apps: Option<isize>,
     /// Where it is, on which input window.
     pub pointer: Option<(isize, f32, f32)>,
     /// Where the last event had it, on the desktop.
@@ -399,6 +401,7 @@ impl App {
             walls: HashMap::new(),
             agents_at: None,
             hover: None,
+            over_apps: None,
             top_at: None,
             pointer: None,
             last: (0, 0),
@@ -1198,7 +1201,7 @@ impl App {
     /// Let the icon of an app feel something, wherever it can be seen.
     pub fn poke(&mut self, id: &str, p: Poke) {
         for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
-            let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| if matches!(s.what, What::Island(_)) { s.page.poke(cx, id, p) } else { Ok(()) });
+            let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| if matches!(s.what, What::Island(_) | What::Start) { s.page.poke(cx, id, p) } else { Ok(()) });
         }
     }
     /// The icon hops until the app has a new window, or it takes too long.

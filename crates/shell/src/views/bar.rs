@@ -37,6 +37,10 @@ struct Flow<'u, 'a, 'p> {
     x: f32,
     h: f32,
     down: bool,
+    /// How far from the top it begins, where it is only a part of something.
+    y: f32,
+    /// Whether apps without room are counted, and not only hinted at.
+    counts: bool,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that runs down is as wide as others are high, so texts have a line each.
@@ -47,7 +51,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
             Island::Pill => pill_height(st),
             _ => H,
         };
-        Flow { ui, sh, c: st.pal, x: 0.0, h, down }
+        Flow { ui, sh, c: st.pal, x: 0.0, h, down, y: 0.0, counts: false }
     }
     fn size(&self) -> (f32, f32) {
         if self.down {
@@ -85,7 +89,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         self.x += if self.down { 2.0 } else { w };
     }
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
-        let r = if self.down { rect(0.0, self.x, self.h, w) } else { rect(self.x, 0.0, w, self.h) };
+        let r = if self.down { rect(0.0, self.x, self.h, w) } else { rect(self.x, self.y, w, self.h) };
         if let Some(ui) = &mut self.ui {
             f(ui, r);
         }
@@ -163,7 +167,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 /// How much of an upright bar the pill keeps, also while it lies there and says something else.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_h(st), down: true };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_h(st), down: true, y: 0.0, counts: false };
     brief(&mut f, st, if st.pill_lies() { st.pill_rest() } else { st.pill() });
     f.x.ceil()
 }
@@ -178,7 +182,7 @@ pub fn rest(st: &State, sh: &Shared) -> f32 {
     if st.cfg.bar.edge.upright() {
         return pill_h(st);
     }
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_h(st), down: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_h(st), down: false, y: 0.0, counts: false };
     idle(&mut f, st);
     f.x.ceil()
 }
@@ -717,6 +721,17 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// The apps as they are on the bar, along the edge of Start. They stand at the side that does not move when it grows, so
+/// each of them stays where it was.
+pub fn apps_under_start(ui: &mut Ui, r: Rect) {
+    let (st, sh) = (ui.st, ui.p.shared());
+    let ctx = Ctx { apps: smooth_core::layout::fit_apps(st.tasks_on(ui.ctx.monitor).len(), SLOT, 10.0 + SLOT, r.w).min(ui.ctx.apps), ..ui.ctx };
+    let x = (r.w - size(st, sh, ctx, Island::Apps).0) * crate::layout::hold(st, Island::Apps);
+    let bar = std::mem::replace(&mut ui.bar, true);
+    apps(&mut Flow { ui: Some(&mut *ui), sh, c: st.pal, x: r.x + x, h: r.h, down: false, y: r.y, counts: true }, st, ctx);
+    ui.bar = bar;
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -778,9 +793,15 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
+        let counts = f.counts;
         f.add(SLOT, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
-            ui.p.icon_mid(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
+            let col = if alert { c.warn } else { c.dim };
+            if counts {
+                ui.center(&format!("+{}", tasks.len() - n), r, 12.0, 600, col);
+            } else {
+                ui.p.icon_mid(g::MORE, r, 16.0, col);
+            }
             let s = ui.spot(cell(r, edge, 36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
             s.alt = Act::Open(What::Menu(Menu::Bar));
         });

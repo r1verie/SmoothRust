@@ -592,7 +592,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 }
 
 /// A made-up day, so that every view has something to show.
-fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
+pub(crate) fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Disk, Island::Gpu, Island::ShowDesktop];
@@ -786,16 +786,123 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    type Scene = Box<dyn FnOnce(&Rc<Gfx>) + Send>;
+    /// Runs on a desktop nobody sees, where things can be drawn and opened for real. All tests share its one thread: the
+    /// compositor does not survive that the thread of another one ends.
+    pub(crate) fn on_stage(scene: impl FnOnce(&Rc<Gfx>) + Send + 'static) {
+        use std::sync::{mpsc, Mutex, OnceLock};
+        use windows::Win32::System::StationsAndDesktops::*;
+        static STAGE: OnceLock<Mutex<mpsc::Sender<(Scene, mpsc::Sender<std::thread::Result<()>>)>>> = OnceLock::new();
+        let stage = STAGE.get_or_init(|| {
+            let (to, scenes) = mpsc::channel::<(Scene, mpsc::Sender<std::thread::Result<()>>)>();
+            std::thread::spawn(move || unsafe {
+                let name: Vec<u16> = format!("smooth-stage-{}\0", std::process::id()).encode_utf16().collect();
+                SetThreadDesktop(CreateDesktopW(windows::core::PCWSTR(name.as_ptr()), None, None, Default::default(), 0x1000_0000, None).unwrap()).unwrap();
+                let _ = RoInitialize(RO_INIT_SINGLETHREADED);
+                let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+                let gfx = Gfx::new().unwrap();
+                crate::win::register().unwrap();
+                for (scene, done) in scenes {
+                    let _ = done.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scene(&gfx))));
+                }
+            });
+            Mutex::new(to)
+        });
+        let (done, end) = mpsc::channel();
+        stage.lock().unwrap_or_else(|e| e.into_inner()).send((Box::new(scene), done)).unwrap();
+        if let Err(e) = end.recv().unwrap() {
+            std::panic::resume_unwind(e);
+        }
+    }
+    /// Whoever calls Start to get at an app finds it where it was, and can click it there.
+    #[test]
+    fn the_apps_stay_where_they_are_when_start_opens() {
+        on_stage(|gfx| {
+        let sh = &gfx.shared;
+        // The pictures and the buttons of a page, in places on the screen.
+        let seen = |st: &State, ctx: Ctx, what: &What, r: Rect| {
+            let mut all = vec![];
+            gfx.offscreen(r.w as u32, r.h as u32, 1.0, |p| {
+                let mut ui = Ui::new(p, st, ctx);
+                views::draw(&mut ui, what);
+                all.extend(ui.out.sprites.iter().map(|s| (s.key.clone(), s.r.offset(r.x, r.y))));
+                all.extend(ui.out.spots.iter().filter(|s| matches!(s.act, Act::App(_)) || matches!(s.act, Act::Toggle(_))).map(|s| (format!("button {}", s.label), s.r.offset(r.x, r.y))));
+            })
+            .unwrap();
+            all
+        };
+        use smooth_core::config::Stand;
+        let orders = [vec![Island::Apps, Island::Pill, Island::Status], vec![Island::Status, Island::Pill, Island::Apps]];
+        for order in &orders {
+            for stand in [Stand::Row, Stand::Start, Stand::End] {
+                for (edge, far, words) in [(Edge::Bottom, false, ""), (Edge::Bottom, true, ""), (Edge::Top, false, ""), (Edge::Bottom, false, "no"), (Edge::Top, true, "no")] {
+                    let mut st = demo(true, None, None);
+                    st.cfg.bar.order = order.clone();
+                    st.cfg.bar.edge = edge;
+                    st.cfg.bar.start_far = far;
+                    st.cfg.bar.set_stand(Island::Apps, stand);
+                    (st.cfg.bar.start_at_icon, st.cfg.bar.floating_panels) = (true, false);
+                    if !words.is_empty() {
+                        st.drafts.insert(Field::Search, TextBox::new(words));
+                        st.results = crate::search::results(&st, words);
+                    }
+                    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+                    let at = |v: Vec<(Island, Rect)>| v.into_iter().find(|i| i.0 == Island::Apps).unwrap().1;
+                    let bar = at(layout::islands(&st, sh, &mut ctx, None));
+                    let before = seen(&st, ctx, &What::Island(Island::Apps), bar);
+                    let size = views::size(&st, sh, ctx, &What::Start);
+                    let open = at(layout::islands(&st, sh, &mut ctx, Some((Island::Apps, size))));
+                    let after = seen(&st, ctx, &What::Start, open);
+                    let name = format!("{order:?} {stand:?} {edge:?} far {far} {words:?}");
+                    assert!(before.len() > 8, "{name}");
+                    for b in &before {
+                        assert!(after.contains(b), "{name}: {b:?} is not there any more, but {:?}", after.iter().find(|a| a.0 == b.0));
+                    }
+                }
+            }
+        }
+        // Opened out of the greeting, or floating, Start has no need of them.
+        let mut st = demo(true, None, None);
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        for (at_icon, floating) in [(false, false), (true, true)] {
+            (st.cfg.bar.start_at_icon, st.cfg.bar.floating_panels) = (at_icon, floating);
+            let size = views::size(&st, sh, ctx, &What::Start);
+            assert!(seen(&st, ctx, &What::Start, rect(0.0, 0.0, size.0, size.1)).is_empty());
+        }
+        });
+    }
+    /// With more apps than Start is wide, the rest is counted, and nothing is drawn outside of it.
+    #[test]
+    fn start_counts_the_apps_without_room() {
+        on_stage(|gfx| {
+        let mut st = demo(true, None, None);
+        (st.cfg.bar.start_at_icon, st.cfg.bar.floating_panels) = (true, false);
+        st.tasks = (0..40).map(|i| smooth_core::tasks::Task { id: format!("App {i}"), windows: vec![i + 1], pinned: false }).collect();
+        for w in [3840.0, 1920.0, 1000.0, 700.0] {
+            let mut ctx = Ctx { apps: 10, monitor: 1, w, h: 1080.0 };
+            layout::islands(&st, &gfx.shared, &mut ctx, None);
+            let size = views::size(&st, &gfx.shared, ctx, &What::Start);
+            let (mut apps, mut more) = (0, 0);
+            gfx.offscreen(size.0 as u32, size.1 as u32, 1.0, |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                views::draw(&mut ui, &What::Start);
+                for s in &ui.out.spots {
+                    assert!(s.r.x >= 0.0 && s.r.right() <= size.0 && s.r.bottom() <= size.1, "{w}: {}", s.label);
+                }
+                apps = ui.out.spots.iter().filter(|s| matches!(s.act, Act::App(_))).count();
+                more = ui.out.spots.iter().filter(|s| matches!(s.act, Act::Toggle(What::Widget(Island::Apps)))).count();
+            })
+            .unwrap();
+            assert!(apps >= ctx.apps.min(13) && apps < 40 && more == 1, "{w}: {apps} {more}");
+        }
+        });
+    }
     /// Light under the pointer that all but touches what is beside it looks like a mistake.
     #[test]
     fn highlights_keep_apart() {
-        let _queue = unsafe {
-            let _ = RoInitialize(RO_INIT_SINGLETHREADED);
-            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
-        };
-        let gfx = Gfx::new().unwrap();
+        on_stage(|gfx| {
         let sh = &gfx.shared;
         let mut names: Vec<String> = "home home-exact month notes start search search:file search-many code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-record pill-paused pill-saving pill-film film pill-music"
             .split(' ')
@@ -850,5 +957,6 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}\n{}", bad.len(), bad.join("\n"));
+        });
     }
 }

@@ -8,7 +8,7 @@ use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
-use smooth_core::config::Edge;
+use smooth_core::config::{Edge, Island};
 use smooth_core::start::{Target, Tile, Zone};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
@@ -346,6 +346,11 @@ struct Live {
     sprite: Sprite,
     pic: Option<(ContainerVisual, Layer)>,
     dot: Option<Frame>,
+    /// Where it was put since it was last told where to be. The compositor would let a spring begin where it last drew it,
+    /// and that was in a page of another size.
+    from: Option<(f32, f32)>,
+    /// Whether it has been sent somewhere on a spring, as of the last painting.
+    glides: bool,
 }
 
 /// What can happen to a picture.
@@ -382,6 +387,8 @@ pub struct Page {
     /// The light of clicks, with the button each one belongs to.
     lit: Vec<(ContainerVisual, Visual, Rect)>,
     turned: bool,
+    /// The pictures are those of the page before, so what goes with them is there at once too.
+    adopted: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
     pub out: Out,
@@ -412,6 +419,7 @@ impl Page {
             gone: vec![],
             lit: vec![],
             turned: false,
+            adopted: false,
             held: None,
             out: Out::default(),
         })
@@ -438,6 +446,11 @@ impl Page {
         let p = px(at, k);
         let resized = (p.w, p.h) != (self.size.w, self.size.h);
         if resized {
+            let (ax, ay) = glass.anchor();
+            // A new page has no size yet, and what it took over stands right already.
+            if self.size.w > 0.0 && (ax, ay) != cx.st.cfg.bar.edge.anchor() {
+                self.shift(((p.w - self.size.w) * ax, (p.h - self.size.h) * ay), k)?;
+            }
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
@@ -601,12 +614,13 @@ impl Page {
         let ground = edge.anchor();
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
+        let adopted = std::mem::take(&mut self.adopted);
         let mut old = std::mem::take(&mut self.sprites);
         for s in &list {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, from: None, glides: false });
             let q = r.h.min(r.w) / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -619,7 +633,7 @@ impl Page {
                     if live.sprite.draw != s.draw {
                         d.color(cx.gfx, *col)?;
                     }
-                    d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
+                    d.go(r, q, cx.motion.follow(), if adopted { Duration::ZERO } else { cx.motion.content_in() })?;
                 }
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
@@ -653,7 +667,16 @@ impl Page {
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
-                        glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
+                        let near = |f: &(f32, f32)| (f.0 - r.x).abs() <= 1.0 && (f.1 - r.y).abs() <= 1.0;
+                        let on = cx.motion.follow().filter(|_| !fresh && !live.from.as_ref().is_some_and(near));
+                        live.glides = on.is_some();
+                        match live.from.filter(|_| on.is_some()) {
+                            Some(f) => {
+                                go(holder, h!("Offset.X"), Some(f.0), r.x, on, Duration::ZERO)?;
+                                go(holder, h!("Offset.Y"), Some(f.1), r.y, on, Duration::ZERO)?;
+                            }
+                            None => glide(holder, r.x, r.y, on)?,
+                        }
                     }
                     if fresh && !first {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
@@ -661,6 +684,7 @@ impl Page {
                     }
                 }
             }
+            live.from = None;
             live.sprite = s.clone();
             self.sprites.insert(s.key.clone(), live);
         }
@@ -687,6 +711,19 @@ impl Page {
             glide(&l.0, (r.x * k).round(), (r.y * k).round(), None)?;
         }
         Ok(())
+    }
+
+    /// Which visual a picture has, and where that stands in the page.
+    #[cfg(test)]
+    pub fn standing(&self, key: &str) -> Option<(usize, f32, f32)> {
+        let (holder, _) = self.sprites.get(key)?.pic.as_ref()?;
+        let at = holder.Offset().ok()?;
+        Some((holder.cast::<IUnknown>().ok()?.as_raw() as usize, at.X, at.Y))
+    }
+
+    #[cfg(test)]
+    pub fn gliding(&self) -> Vec<String> {
+        self.sprites.iter().filter(|s| s.1.glides).map(|s| s.0.clone()).collect()
     }
 
     /// Let a picture feel what happened to it.
@@ -920,6 +957,39 @@ impl Page {
         }
     }
 
+    /// Put all pictures and marks elsewhere in the page, at once.
+    fn shift(&mut self, by: (f32, f32), k: f32) -> Result<()> {
+        let held = self.held.clone();
+        for (_, l) in self.sprites.iter_mut().filter(|s| held.as_ref() != Some(s.0)) {
+            let r = px(l.sprite.r, k).offset(by.0, by.1);
+            if let Some((holder, _)) = &l.pic {
+                glide(holder, r.x, r.y, None)?;
+                l.from = Some((r.x, r.y));
+            }
+            if let Some(d) = &l.dot {
+                d.go(r, r.h.min(r.w) / 2.0, None, Duration::ZERO)?;
+            }
+        }
+        Ok(())
+    }
+    /// Take the pictures of the apps over from the page before, as they are: they stay where they stand on the screen, and
+    /// nothing that happens to them is cut short. `by`: how far they move within the page.
+    fn adopt(&mut self, was: &mut Page, by: (f32, f32), k: f32) -> Result<()> {
+        let (from, to) = (was.above.Children()?, self.above.Children()?);
+        for key in was.sprites.iter().filter(|s| s.1.pic.is_some()).map(|s| s.0.clone()).collect::<Vec<_>>() {
+            let live = was.sprites.remove(&key).unwrap();
+            let (holder, _) = live.pic.as_ref().unwrap();
+            from.Remove(holder)?;
+            to.InsertAtTop(holder)?;
+            self.sprites.insert(key, live);
+        }
+        self.turned = was.turned;
+        self.adopted = true;
+        self.shift(by, k)?;
+        self.held = was.held.take();
+        was.above.SetIsVisible(false)
+    }
+
     fn leave(&self, time: Duration) -> Result<()> {
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         fade(&self.above, None, 0.0, time, Duration::ZERO)
@@ -954,6 +1024,8 @@ pub struct Surface {
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
+    /// It holds on to one side until then, and by its middle afterwards.
+    aside: Option<Instant>,
 }
 
 impl Surface {
@@ -972,7 +1044,7 @@ impl Surface {
             glass.panel_shadow(false);
         }
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, figures: None, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, figures: None, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, aside: None };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -1005,6 +1077,19 @@ impl Surface {
         }
         self.glass.pop_out(motion.popover())
     }
+    /// Start grows from the side its button is on (`hold`), and goes back there, so that the apps below it stand still.
+    pub fn stand(&mut self, edge: Edge, hold: f32, open: bool) -> Result<()> {
+        let now = Instant::now();
+        if open || self.aside.is_some() && self.what == What::Start {
+            self.aside = Some(now + Duration::from_secs(1));
+        } else if self.aside.is_none_or(|t| now >= t) {
+            self.aside = None;
+        }
+        let middle = edge.anchor();
+        let (x, y) = if self.aside.is_some() { edge.turn((hold, edge.turn(middle).1)) } else { middle };
+        self.glass.set_anchor(x, y)
+    }
+
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
         let key = views::key(cx.st, what);
@@ -1013,6 +1098,7 @@ impl Surface {
         if change == views::Change::InPlace && other && !views::flows(&self.what, what) {
             change = views::Change::Page;
         }
+        let apps = self.aside.is_some() && [&self.what, what].into_iter().all(|w| matches!(w, What::Start | What::Island(Island::Apps)));
         self.what = what.clone();
         let (cast, size) = views::shadow(what, cx.ctx);
         self.glass.recast(cast, size)?;
@@ -1039,11 +1125,15 @@ impl Surface {
                 self.glass.pin(&next.above, next.size.w, next.size.h)?;
                 next.ring = Some(f);
             }
+            let (ax, ay) = self.glass.anchor();
+            if apps {
+                let (now, was) = (px(r, cx.scale), self.page.size);
+                next.adopt(&mut self.page, ((now.w - was.w) * ax, (now.h - was.h) * ay), cx.scale)?;
+            }
             next.paint(cx, &self.glass, what, r, false)?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
             if !into.is_zero() {
-                let (ax, ay) = self.glass.anchor();
-                for v in [&next.root, &next.above] {
+                for v in [&next.root, &next.above].into_iter().take(if apps { 1 } else { 2 }) {
                     fade(v, Some(0.0), 1.0, into, Duration::ZERO)?;
                     // It opens up together with the glass.
                     v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;

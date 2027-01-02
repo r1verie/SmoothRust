@@ -166,7 +166,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
-        What::Start => start::size(st, ctx),
+        What::Start => start::size(st, sh, ctx),
         What::StartFolder(_) => start::folder_size(st, ctx),
         What::Find => find::size(st, ctx),
         What::Code => bar::CODE_SIZE,

@@ -1,7 +1,11 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
+use crate::overlay::apps_stay;
+use super::bar;
+use smooth_compose::painter::Shared;
 use smooth_core::color::Color;
+use smooth_core::config::{Edge, Island};
 use smooth_core::i18n::tr;
 use smooth_core::start::{Target, Tile};
 use smooth_core::{rect, Rect};
@@ -19,6 +23,11 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 202.0;
 const LINE: f32 = 36.0;
+/// What the apps along the edge add to it: their row, less what its margin is narrower there.
+const APPS_MARGIN: f32 = 10.0;
+const APPS: f32 = bar::H + APPS_MARGIN - PAD;
+/// It gets wider for many apps, but not wider than that.
+const WIDEST: f32 = 860.0;
 
 /// How many pins are next to each other, in Start itself and in a folder.
 pub fn cols(folder: bool) -> usize {
@@ -44,7 +53,15 @@ fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
+    let (w, h) = own_size(st, ctx);
+    if !apps_stay(st) {
+        return (w, h);
+    }
+    let row = bar::size(st, sh, ctx, Island::Apps).0;
+    (row.min(WIDEST).max(w).min(ctx.w - 24.0), (h + APPS).min(ctx.h - 24.0).round())
+}
+fn own_size(st: &State, ctx: Ctx) -> (f32, f32) {
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
@@ -61,7 +78,16 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut a = ui.p.area();
+    if apps_stay(st) {
+        let top = st.cfg.bar.edge == Edge::Top;
+        let row = if top { a.cut_top(bar::H) } else { a.cut_bottom(bar::H) };
+        ui.p.fill(rect(row.x + PAD, if top { row.bottom() } else { row.y - 1.0 }, row.w - 2.0 * PAD, 1.0), 0.5, c.line);
+        bar::apps_under_start(ui, row);
+        // The margin is narrower on that side.
+        a = rect(a.x, if top { a.y - PAD + APPS_MARGIN } else { a.y }, a.w, a.h + PAD - APPS_MARGIN);
+    }
+    let mut a = a.inset(PAD, PAD);
     let top = a.cut_top(48.0);
     ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
@@ -186,7 +212,7 @@ pub fn drag_icon(ui: &Ui, tile: &Tile) {
 pub fn folder_size(st: &State, ctx: Ctx) -> (f32, f32) {
     let count = st.start_folder().map_or(0, |f| f.apps.len());
     let rows = count.div_ceil(FOLDER_COLS).clamp(1, 3);
-    (436.0, (80.0 + TILE * rows as f32).min(size(st, ctx).1 - 32.0))
+    (436.0, (80.0 + TILE * rows as f32).min(own_size(st, ctx).1 - 32.0))
 }
 
 pub fn folder(ui: &mut Ui) {
