@@ -190,13 +190,15 @@ pub(crate) unsafe fn show_name(list: HWND, over: RECT, text: String) -> bool {
     let (x, y) = name_pos(over, size, mi.rcWork);
     TIPTEXT.replace(text);
     tip_picture(tw, POINT { x, y }, size);
-    SetWindowPos(tw, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
+    // Its owner stays where it is: the desktop would be put in order anew with every name, and the fences on it flicker.
+    SetWindowPos(tw, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER);
     true
 }
 
 pub(crate) unsafe fn hide_name() {
     let tw = TIPWND.get() as HWND;
-    if TIPNAME.get() && !tw.is_null() { ShowWindow(tw, SW_HIDE); }
+    if !TIPNAME.get() || tw.is_null() || IsWindowVisible(tw) == 0 { return; }
+    SetWindowPos(tw, ptr::null_mut(), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
 }
 
 /// A notice of the box with the whole name, in the window procedure of a list.

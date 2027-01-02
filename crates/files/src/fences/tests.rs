@@ -768,6 +768,38 @@
         }
     }
 
+    /// The desktop and a fence on it, as Windows is told where they stand. What a name box does must leave both alone: the desktop
+    /// that comes up, even for a moment, covers the fence, and that is seen as a flicker.
+    #[test]
+    fn the_name_of_an_icon_leaves_the_fence_above_the_desktop() {
+        ui::on_hidden_desktop(|| unsafe {
+            thread_local! { static MOVED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) }; }
+            unsafe extern "system" fn at_the_bottom(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, who: usize) -> LRESULT {
+                unsafe {
+                    if m == WM_WINDOWPOSCHANGING { (*(lp as *mut WINDOWPOS)).hwndInsertAfter = HWND_BOTTOM; }
+                    if m == WM_WINDOWPOSCHANGED { let p = &*(lp as *const WINDOWPOS); if p.flags & SWP_NOZORDER == 0 { MOVED.with_borrow_mut(|v| v.push(format!("{} flags {:#x}", ["desktop", "fence"][who], p.flags))); } }
+                    windows_sys::Win32::UI::Shell::DefSubclassProc(h, m, wp, lp)
+                }
+            }
+            let make = |ex, owner| CreateWindowExW(ex, w("Static").as_ptr(), ptr::null(), WS_POPUP | WS_VISIBLE, 0, 0, 600, 400, owner, ptr::null_mut(), ptr::null_mut(), ptr::null::<std::ffi::c_void>());
+            let desktop = make(0, ptr::null_mut());
+            let list = CreateWindowExW(0, w("Static").as_ptr(), ptr::null(), WS_CHILD | WS_VISIBLE, 0, 0, 600, 400, desktop, ptr::null_mut(), ptr::null_mut(), ptr::null());
+            let fence = make(WS_EX_LAYERED, desktop);
+            for (who, h) in [desktop, fence].into_iter().enumerate() { windows_sys::Win32::UI::Shell::SetWindowSubclass(h, Some(at_the_bottom), 1, who); }
+            lower_fence(fence);
+            assert_eq!(GetWindow(fence, GW_HWNDNEXT), desktop);
+            MOVED.with_borrow_mut(|v| v.clear());
+            for k in 0..4 {
+                ui::show_name(list, RECT { left: 100, top: 100 + k, right: 170, bottom: 140 }, "Host profile . Airbnb.html".into());
+                let after_show = GetWindow(fence, GW_HWNDNEXT) == desktop;
+                ui::hide_name();
+                let after_hide = GetWindow(fence, GW_HWNDNEXT) == desktop;
+                MOVED.with_borrow_mut(|v| { if !v.is_empty() || !after_show || !after_hide { panic!("{k}: {v:?}, fence above the desktop once shown {after_show}, once hidden {after_hide}"); } });
+            }
+            DestroyWindow(desktop);
+        });
+    }
+
     /// Made smaller, Windows has nothing of a window painted by itself.
     #[test]
     fn a_fence_is_painted_with_every_step_of_a_resize() {
